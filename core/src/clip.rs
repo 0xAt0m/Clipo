@@ -118,7 +118,7 @@ impl ClipJob {
             for (i, t) in audio.tracks.iter().enumerate() {
                 let wav = work.join(format!("t{i}.wav"));
                 audio.write_wav(i, start, end, self.cfg.audio_offset_ms, &wav)?;
-                names.push(t.kind.label().to_string());
+                names.push(t.label.clone());
                 wavs.push(wav);
             }
         }

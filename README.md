@@ -28,11 +28,13 @@ Pour publier une version : `git tag v0.1.0 && git push --tags`.
 | Monter | Cliquer un clip. **Couper** (S) à la tête de lecture, cliquer un morceau, **Supprimer** (C). Ctrl+Z annule, Ctrl+Y rétablit, Échap revient aux clips. |
 | Régler le son | Curseur par piste, à gauche de sa forme d'onde. |
 | Ajouter | **+ Texte**, **+ Image** (calques à déplacer à la souris), **+ Vidéo** (insérée à la tête de lecture). |
-| Ajuster la durée | Maintenir le clic gauche sur un bord d'un morceau et glisser. |
+| Ajuster la durée | Maintenir le clic gauche sur un bord d'un morceau et glisser. La trame garde la durée d'origine : seuls les bords bougent, les parties retirées restent hachurées et se récupèrent en glissant un bord. |
 | Partager | Choisir le niveau de compression, puis glisser le fichier dans Discord. |
+| Extraire l'audio | **Extraire l'audio** : cocher une ou plusieurs pistes, un seul fichier mélangé ou un fichier par piste, MP3 ou WAV. Le montage (coupes, volumes) est appliqué. |
+| Supprimer le clip | Bouton **Supprimer le clip** dans l'éditeur (ou depuis la bibliothèque). |
 
 Les clips sont des `.mp4` standards : première piste audio = mixage (lisible partout),
-pistes suivantes = Jeu / Vocal / Micro. Le dossier `.clipo` à côté des clips contient les
+pistes suivantes = Jeu / Vocal / Micro / Soundboard. Le dossier `.clipo` à côté des clips contient les
 vignettes, les pistes pour l'aperçu et les projets de montage.
 
 ### Quand le buffer tourne
@@ -62,6 +64,7 @@ Tous modifiables dans Réglages → Raccourcis (cliquer la touche, puis appuyer 
 | Retour aux clips | Échap |
 | Reculer / avancer d'une seconde | ← / → |
 | Image précédente / suivante | Maj + ← / Maj + → |
+| Supprimer le clip / Extraire l'audio | aucun (à choisir) |
 
 Les raccourcis de l'éditeur suivent la lettre imprimée sur la touche (AZERTY compris).
 
@@ -75,7 +78,21 @@ indiquée dans Réglages → Son → Application (`Discord.exe`).
 Clipo isole le son de l'application au premier plan en plein écran (ou fenêtré sans bordure) et
 la garde comme « jeu » tant qu'elle tourne. La musique ou le navigateur à côté ne sont pas
 enregistrés. Si la détection se trompe, indiquez le nom de l'exécutable dans Réglages → Son → Jeu.
-Tant qu'aucun jeu n'est détecté, la piste reçoit tout le son du PC sauf le vocal.
+Tant qu'aucun jeu n'est détecté, chaque application qui joue du son est capturée à part puis
+mélangée, sauf l'application vocale, la soundboard et Clipo (8 applications au plus).
+
+### Piste « Soundboard »
+
+Uniquement les sons de la soundboard (`Soundboard.exe`), sans la voix. La capture par
+application de Windows ne peut pas servir ici : elle prend tous les flux d'un processus,
+quel que soit l'appareil de sortie, donc aussi le flux voix + sons envoyé à CABLE Input.
+La soundboard publie elle-même une copie de son mélange « sons seuls » dans le tube nommé
+`\\.\pipe\SoundboardW11.Clipo` (protocole décrit dans `core/src/soundboard.rs`). Clipo s'y
+reconnecte seul quand la soundboard démarre ou redémarre. Réglages → Son : activation, nom de
+la piste, exécutable, retard (40 ms par défaut).
+
+Le micro utilise le rôle « Console » de Windows et n'est jamais un appareil CABLE.
+Aucun appareil n'est ouvert en mode exclusif.
 
 ### Ce qui est filmé
 
@@ -104,8 +121,9 @@ légère échoue.
 ```
 core/   moteur (Rust, sans interface)
   recorder.rs  ffmpeg capture l'écran (ddagrab) → encodeur GPU → segments de 2 s, purge continue
-  capture.rs   WASAPI : capture par application (vocal), « tout sauf » (jeu), micro
-  watch.rs     suivi permanent et léger du jeu et de l'application vocale
+  capture.rs   WASAPI : capture par application (vocal, jeu, ou chaque appli hors jeu), micro
+  soundboard.rs  piste Soundboard : lecture du tube nommé publié par la soundboard
+  watch.rs     suivi permanent et léger du jeu, du vocal, de la soundboard et des processus
   audio.rs     tampon circulaire par piste, calé sur une horloge commune
   clip.rs      assemblage du clip (vidéo copiée sans réencodage) + bibliothèque
   export.rs    montage → commande ffmpeg

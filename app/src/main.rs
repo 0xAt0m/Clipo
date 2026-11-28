@@ -352,6 +352,42 @@ fn plan_output(state: State<AppState>, kind: String, name: String) -> Result<Str
     Ok(path.to_string_lossy().into_owned())
 }
 
+/// Extrait une ou plusieurs pistes audio du montage dans le dossier de partage temporaire.
+#[tauri::command(async)]
+fn extract_audio(app: AppHandle, state: State<AppState>, mut job: export::AudioJob) -> Result<Vec<String>, String> {
+    let (ffmpeg, log, dir) = {
+        let e = state.engine.lock().unwrap();
+        (e.ffmpeg.clone(), e.log_dir().join("extraction.log"), e.log_dir().join("partage"))
+    };
+    job.dir = dir.to_string_lossy().into_owned();
+    let outs = export::run_audio(&ffmpeg, &job, &log, &|p| {
+        let _ = app.emit("export-progress", p);
+    })?;
+    Ok(outs.into_iter().map(|p| p.to_string_lossy().into_owned()).collect())
+}
+
+/// Copie des fichiers dans un dossier choisi ; renvoie les chemins créés.
+#[tauri::command(async)]
+fn copy_files(files: Vec<String>, dir: String) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for f in files {
+        let src = PathBuf::from(&f);
+        let name = src.file_name().ok_or("Nom de fichier invalide.")?;
+        let mut dst = PathBuf::from(&dir).join(name);
+        // Ne remplace jamais un fichier existant.
+        let mut k = 2;
+        while dst.exists() {
+            let stem = src.file_stem().unwrap_or_default().to_string_lossy();
+            let ext = src.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+            dst = PathBuf::from(&dir).join(format!("{stem} ({k}){ext}"));
+            k += 1;
+        }
+        std::fs::copy(&src, &dst).map_err(|e| format!("Copie impossible : {e}"))?;
+        out.push(dst.to_string_lossy().into_owned());
+    }
+    Ok(out)
+}
+
 #[tauri::command(async)]
 fn file_size(path: String) -> u64 {
     std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
@@ -431,6 +467,8 @@ fn main() {
             get_status,
             save_clip_now,
             toggle_buffer_now,
+            extract_audio,
+            copy_files,
             list_clips,
             delete_clip,
             rename_clip,

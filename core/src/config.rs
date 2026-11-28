@@ -28,6 +28,15 @@ pub struct Config {
     pub record_game: bool,
     pub record_voice: bool,
     pub record_mic: bool,
+    /// Piste « Soundboard » : les sons de la soundboard seuls, reçus par un tube nommé.
+    pub record_soundboard: bool,
+    /// Exécutable de la soundboard.
+    pub soundboard_app: String,
+    /// Nom affiché de la piste Soundboard.
+    pub soundboard_label: String,
+    /// Retard appliqué à la piste Soundboard (ms) : la soundboard envoie ses sons un
+    /// peu avant qu'ils ne soient réellement joués.
+    pub soundboard_offset_ms: i32,
     pub autostart: bool,
     /// Interrupteur du buffer (pastille, menu, raccourci). En mode « manual »,
     /// il repart éteint à chaque lancement.
@@ -49,6 +58,9 @@ pub struct Config {
     pub export_preset: String,
     /// Dossiers supplémentaires affichés dans la bibliothèque (clips SteelSeries, etc.).
     pub extra_dirs: Vec<String>,
+    /// Derniers choix de l'extraction audio : "mp3" ou "wav", et un fichier par piste.
+    pub extract_format: String,
+    pub extract_separate: bool,
 }
 
 impl Default for Config {
@@ -73,6 +85,10 @@ impl Default for Config {
             record_game: true,
             record_voice: true,
             record_mic: true,
+            record_soundboard: true,
+            soundboard_app: "Soundboard.exe".into(),
+            soundboard_label: "Soundboard".into(),
+            soundboard_offset_ms: 40,
             autostart: false,
             buffer_enabled: true,
             buffer_mode: "game".into(),
@@ -83,6 +99,8 @@ impl Default for Config {
             sound_enabled: true,
             export_preset: "100".into(),
             extra_dirs: Vec::new(),
+            extract_format: "mp3".into(),
+            extract_separate: false,
         }
     }
 }
@@ -120,6 +138,10 @@ impl Config {
         self.fps = if self.fps >= 60 { 60 } else { 30 };
         self.bitrate_mbps = self.bitrate_mbps.clamp(2, 60);
         self.audio_offset_ms = self.audio_offset_ms.clamp(-1000, 1000);
+        self.soundboard_offset_ms = self.soundboard_offset_ms.clamp(0, 500);
+        self.soundboard_app = self.soundboard_app.trim().to_string();
+        let label = self.soundboard_label.trim();
+        self.soundboard_label = if label.is_empty() { "Soundboard".into() } else { label.chars().take(24).collect() };
         if self.game_app.trim().is_empty() {
             self.game_app = "auto".into();
         }

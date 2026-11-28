@@ -3,6 +3,7 @@
 //! la capture que pendant une partie.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -17,6 +18,12 @@ pub struct Apps {
     pub game_name: Mutex<String>,
     /// Fenêtre du jeu (0 = aucune).
     pub game_hwnd: Arc<AtomicU64>,
+    /// PID racine de la soundboard (0 = fermée).
+    pub soundboard_pid: AtomicU32,
+    /// Le flux « sons seuls » de la soundboard est reçu.
+    pub soundboard_stream: AtomicBool,
+    /// Processus en cours : PID → PID du parent (pour la capture application par application).
+    pub parents: Mutex<HashMap<u32, u32>>,
 }
 
 impl Apps {
@@ -30,6 +37,48 @@ impl Apps {
     pub fn voice_detected(&self) -> bool {
         self.voice_pid.load(Ordering::Relaxed) != 0
     }
+
+    /// Processus à ne jamais mettre dans la piste Jeu : l'application vocale, la
+    /// soundboard et Clipo, avec tous leurs descendants.
+    pub fn excluded(&self) -> std::collections::HashSet<u32> {
+        let roots = [
+            self.voice_pid.load(Ordering::Relaxed),
+            self.soundboard_pid.load(Ordering::Relaxed),
+            std::process::id(),
+        ];
+        let parents = self.parents.lock().unwrap();
+        descendants(&parents, &roots)
+    }
+}
+
+/// `roots` et tous leurs descendants (les PID 0 sont ignorés).
+pub fn descendants(parents: &HashMap<u32, u32>, roots: &[u32]) -> std::collections::HashSet<u32> {
+    let mut out: std::collections::HashSet<u32> = roots.iter().copied().filter(|&p| p != 0).collect();
+    loop {
+        let before = out.len();
+        for (&pid, &parent) in parents {
+            if parent != 0 && pid != parent && out.contains(&parent) {
+                out.insert(pid);
+            }
+        }
+        if out.len() == before {
+            return out;
+        }
+    }
+}
+
+/// Ancêtres de `pid` (du parent jusqu'à la racine), sans boucle.
+pub fn ancestors(parents: &HashMap<u32, u32>, pid: u32) -> Vec<u32> {
+    let mut out = Vec::new();
+    let mut cur = pid;
+    while let Some(&p) = parents.get(&cur) {
+        if p == 0 || p == cur || p == pid || out.contains(&p) || out.len() > 64 {
+            break;
+        }
+        out.push(p);
+        cur = p;
+    }
+    out
 }
 
 pub struct AppWatcher {
@@ -39,12 +88,12 @@ pub struct AppWatcher {
 }
 
 impl AppWatcher {
-    pub fn start(voice_app: &str, game_app: &str) -> AppWatcher {
+    pub fn start(voice_app: &str, game_app: &str, soundboard_app: &str) -> AppWatcher {
         let apps = Arc::new(Apps::default());
         let stop = Arc::new(AtomicBool::new(false));
         let (a, s) = (apps.clone(), stop.clone());
-        let (voice, game) = (voice_app.to_string(), game_app.to_string());
-        let thread = std::thread::spawn(move || watch_apps(a, s, voice, game));
+        let (voice, game, board) = (voice_app.to_string(), game_app.to_string(), soundboard_app.to_string());
+        let thread = std::thread::spawn(move || watch_apps(a, s, voice, game, board));
         AppWatcher { apps, stop, thread: Some(thread) }
     }
 }
@@ -89,10 +138,11 @@ fn stem_of(name: &str) -> String {
 /// Un jeu est l'application au premier plan qui a été démarrée par un lanceur
 /// (Steam, Ubisoft Connect, Epic, Battle.net, Riot, EA…) ou qui occupe tout l'écran.
 /// Il reste « le jeu » tant qu'il tourne, même si l'on passe sur une autre fenêtre.
-fn watch_apps(shared: Arc<Apps>, stop: Arc<AtomicBool>, voice_exe: String, game_exe: String) {
+fn watch_apps(shared: Arc<Apps>, stop: Arc<AtomicBool>, voice_exe: String, game_exe: String, board_exe: String) {
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
     let Ok(mut sys) = System::new() else { return };
     let voice = stem_of(&voice_exe);
+    let board = stem_of(&board_exe);
     let game = stem_of(&game_exe);
     let auto = game.is_empty() || game == "auto";
     while !stop.load(Ordering::Relaxed) {
@@ -127,6 +177,12 @@ fn watch_apps(shared: Arc<Apps>, stop: Arc<AtomicBool>, voice_exe: String, game_
             false
         };
         shared.voice_pid.store(root_of(&voice), Ordering::Relaxed);
+        shared.soundboard_pid.store(root_of(&board), Ordering::Relaxed);
+        *shared.parents.lock().unwrap() = sys
+            .processes()
+            .values()
+            .map(|p| (p.pid().as_u32(), p.parent().map(|pp| pp.as_u32()).unwrap_or(0)))
+            .collect();
 
         let mut pid = shared.game_pid.load(Ordering::Relaxed);
         let mut hwnd = shared.game_hwnd.load(Ordering::Relaxed);
@@ -139,6 +195,7 @@ fn watch_apps(shared: Arc<Apps>, stop: Arc<AtomicBool>, voice_exe: String, game_
                 if let Some(name) = name_of(f.pid) {
                     let excluded = f.pid == std::process::id()
                         || name == voice
+                        || name == board
                         || NOT_GAMES.contains(&name.as_str())
                         || LAUNCHERS.contains(&name.as_str())
                         || LAUNCHER_PARTS.contains(&name.as_str());
@@ -177,6 +234,25 @@ fn watch_apps(shared: Arc<Apps>, stop: Arc<AtomicBool>, voice_exe: String, game_
     }
     shared.game_pid.store(0, Ordering::Relaxed);
     shared.voice_pid.store(0, Ordering::Relaxed);
+    shared.soundboard_pid.store(0, Ordering::Relaxed);
     shared.game_hwnd.store(0, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trees() {
+        // 1 explorer → 10 discord → 11 discord (enfant) ; 1 → 20 soundboard ; 1 → 30 jeu
+        let parents: HashMap<u32, u32> = [(1, 0), (10, 1), (11, 10), (20, 1), (30, 1), (31, 30)].into_iter().collect();
+        let ex = descendants(&parents, &[10, 20, 0]);
+        assert!(ex.contains(&10) && ex.contains(&11) && ex.contains(&20));
+        assert!(!ex.contains(&1) && !ex.contains(&30) && !ex.contains(&31));
+        assert_eq!(ancestors(&parents, 31), vec![30, 1]);
+        // Boucle (PID réutilisé) : pas de blocage.
+        let looped: HashMap<u32, u32> = [(5, 6), (6, 5)].into_iter().collect();
+        assert_eq!(ancestors(&looped, 5).len(), 1);
+    }
 }
 

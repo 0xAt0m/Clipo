@@ -34,6 +34,8 @@
     <button id="ed-back" class="btn ghost">← Clips</button>
     <h1 id="ed-title"></h1>
     <div class="spacer"></div>
+    <button id="ed-delete" class="btn danger ghost" title="Supprimer ce clip">Supprimer le clip</button>
+    <button id="ed-audio" class="btn" title="Extraire une ou plusieurs pistes audio, montage appliqué">Extraire l'audio</button>
     <button id="ed-copy" class="btn" title="Crée un nouveau clip avec le montage ; l'original n'est pas modifié">Enregistrer une copie</button>
     <button id="ed-export" class="btn primary">Partager</button>
   </div>
@@ -70,7 +72,7 @@
     <div class="tl-row" id="tl-ov-row" hidden><div class="gut"><span class="tname">Calques</span></div><div id="tl-overlays" class="lane ovs"></div></div>
     <div id="playhead"></div>
   </div>
-  <p class="hint">Glissez un bord d'un morceau pour ajuster sa durée. Pour retirer un passage : <b>Couper</b> <kbd data-key="split">S</kbd> avant et après, cliquer le morceau, <b>Supprimer</b> <kbd data-key="delete">C</kbd>. <kbd data-key="back">Échap</kbd> revient aux clips.</p>
+  <p class="hint">Glissez un bord d'un morceau pour ajuster son début ou sa fin : la trame ne bouge pas, les parties retirées restent hachurées. Pour retirer un passage : <b>Couper</b> <kbd data-key="split">S</kbd> avant et après, cliquer le morceau, <b>Supprimer</b> <kbd data-key="delete">C</kbd>. <kbd data-key="back">Échap</kbd> revient aux clips.</p>
 </main>
 
 <!-- Réglages -->
@@ -103,12 +105,16 @@
       <div id="s-keys"></div>
 
       <h3>Son</h3>
-      <label class="row"><span>Piste « Jeu » <small>uniquement le jeu : la musique à côté n'est pas enregistrée</small></span><input type="checkbox" id="s-game"></label>
+      <label class="row"><span>Piste « Jeu » <small>le jeu seul ; sans jeu détecté, chaque application sauf le vocal et la soundboard</small></span><input type="checkbox" id="s-game"></label>
       <label class="row sub"><span>Jeu <small>vide = détecté en plein écran</small></span><input type="text" id="s-gameapp" spellcheck="false" placeholder="Automatique"></label>
       <label class="row"><span>Piste « Vocal »</span><input type="checkbox" id="s-voice"></label>
       <label class="row sub"><span>Application</span><input type="text" id="s-voiceapp" spellcheck="false"></label>
       <label class="row"><span>Piste « Micro »</span><input type="checkbox" id="s-mic-on"></label>
-      <label class="row sub"><span>Périphérique</span><select id="s-mic"></select></label>
+      <label class="row sub"><span>Périphérique <small>les câbles virtuels (CABLE) ne sont jamais utilisés</small></span><select id="s-mic"></select></label>
+      <label class="row"><span>Piste « <span id="s-sbname">Soundboard</span> » <small id="s-sbstate"></small></span><input type="checkbox" id="s-sb"></label>
+      <label class="row sub"><span>Nom de la piste</span><input type="text" id="s-sblabel" spellcheck="false" maxlength="24"></label>
+      <label class="row sub"><span>Application</span><input type="text" id="s-sbapp" spellcheck="false"></label>
+      <label class="row sub"><span>Retard <small id="s-sboff-val"></small></span><input type="range" id="s-sboff" min="0" max="300" step="10"></label>
 
       <h3>Bibliothèque</h3>
       <div class="row"><span>Autres dossiers <small>clips SteelSeries GG, OBS… pistes audio reconnues</small></span><button id="s-dir-add" class="btn">Ajouter</button></div>
@@ -159,6 +165,34 @@
     </div>
     <p class="note">Fichier temporaire : il n'est pas ajouté à vos clips.</p>
     <div class="actions-row"><button id="share-reveal" class="btn">Afficher dans le dossier</button><button class="btn primary" data-close>Fermer</button></div>
+  </div>
+</div>
+
+<!-- Extraction audio -->
+<div id="audio-sheet" class="modal" hidden>
+  <div class="sheet small">
+    <h2>Extraire l'audio</h2>
+    <p class="note">Le montage est appliqué : coupes, durée et volume de chaque piste.</p>
+    <div id="audio-tracks" class="checks"></div>
+    <div class="seg-choice" id="audio-mode">
+      <button data-mode="mix"><b>Un seul fichier</b><small>pistes cochées mélangées</small></button>
+      <button data-mode="separate"><b>Un fichier par piste</b><small>pour les retravailler à part</small></button>
+    </div>
+    <div class="seg-choice" id="audio-format">
+      <button data-format="mp3"><b>MP3</b><small>léger, se partage partout</small></button>
+      <button data-format="wav"><b>WAV</b><small>sans perte</small></button>
+    </div>
+    <div class="actions-row"><button class="btn" data-close>Annuler</button><button id="audio-go" class="btn primary">Extraire</button></div>
+  </div>
+</div>
+
+<!-- Fichiers audio prêts -->
+<div id="audio-share" class="modal" hidden>
+  <div class="sheet small share">
+    <h2 id="audio-share-title">Audio prêt</h2>
+    <div id="audio-files"></div>
+    <p class="note">Maintenez le clic sur un fichier pour le glisser où vous voulez. Fichiers temporaires.</p>
+    <div class="actions-row"><button id="audio-save" class="btn">Enregistrer dans un dossier…</button><button id="audio-reveal" class="btn">Afficher</button><button class="btn primary" data-close>Fermer</button></div>
   </div>
 </div>
 

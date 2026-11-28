@@ -289,6 +289,126 @@ pub fn run(ffmpeg_path: &Path, p: &Project, log: &Path, progress: &dyn Fn(f64)) 
     Ok(out)
 }
 
+/// Extraction audio : une ou plusieurs pistes du clip, montage appliqué
+/// (coupes et volumes), en MP3 ou WAV.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct AudioJob {
+    /// Montage (seuls `main`, `track_count`, `mix_first`, `volumes` et `pieces` servent).
+    pub project: Project,
+    /// Pistes à extraire (indices des pistes séparées ; 0 pour un fichier ordinaire).
+    pub tracks: Vec<usize>,
+    /// Noms des pistes extraites, dans le même ordre (pour nommer les fichiers).
+    pub names: Vec<String>,
+    /// Vrai : un fichier par piste ; faux : un seul fichier qui les mélange.
+    pub separate: bool,
+    /// "mp3" ou "wav".
+    pub format: String,
+    /// Dossier de sortie et nom de base des fichiers.
+    pub dir: String,
+    pub base: String,
+}
+
+/// Nom de fichier sans caractères interdits par Windows.
+fn file_safe(s: &str) -> String {
+    let t: String = s.chars().map(|c| if r#"<>:"/\|?*"#.contains(c) || c.is_control() { '_' } else { c }).collect();
+    let t = t.trim().trim_end_matches('.').to_string();
+    if t.is_empty() { "audio".into() } else { t }
+}
+
+/// Construit la commande ffmpeg de l'extraction et la liste des fichiers produits.
+pub fn audio_plan(job: &AudioJob, main_audio_streams: u32) -> Result<(Vec<String>, Vec<PathBuf>, f64), String> {
+    let p = &job.project;
+    if p.pieces.is_empty() {
+        return Err("Le montage est vide.".into());
+    }
+    if job.tracks.is_empty() {
+        return Err("Cochez au moins une piste.".into());
+    }
+    if main_audio_streams == 0 {
+        return Err("Ce clip n'a pas de son.".into());
+    }
+    let ext = match job.format.as_str() {
+        "wav" => "wav",
+        "mp3" => "mp3",
+        f => return Err(format!("Format audio inconnu : {f}")),
+    };
+    let available = if p.track_count > 0 { p.track_count } else { 1 };
+    if let Some(&bad) = job.tracks.iter().find(|&&t| t >= available) {
+        return Err(format!("Piste {bad} absente du clip."));
+    }
+    let anorm = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo";
+    let vol = |i: usize| p.volumes.get(i).copied().unwrap_or(1.0).clamp(0.0, 4.0);
+    let first = if p.track_count > 0 && p.mix_first { 1 } else { 0 };
+    let mut fc = Vec::new();
+    let mut total = 0.0;
+    for (k, piece) in p.pieces.iter().enumerate() {
+        let d = piece.end - piece.start;
+        if d <= 0.01 {
+            return Err("Un segment du montage a une durée nulle.".into());
+        }
+        total += d;
+        for &j in &job.tracks {
+            match piece.src {
+                // Clip principal : la piste demandée, coupée et à son volume.
+                None => fc.push(format!(
+                    "[0:a:{}]atrim=start={:.3}:end={:.3},asetpts=PTS-STARTPTS,volume={:.3},{anorm},apad,atrim=duration={d:.3}[p{k}t{j}]",
+                    first + j,
+                    piece.start,
+                    piece.end,
+                    vol(j)
+                )),
+                // Vidéo ou image insérée : n'appartient à aucune piste du clip, silence.
+                Some(_) => fc.push(format!("anullsrc=r=48000:cl=stereo,atrim=duration={d:.3},{anorm}[p{k}t{j}]")),
+            }
+        }
+    }
+    let n = p.pieces.len();
+    for &j in &job.tracks {
+        let chain: String = (0..n).map(|k| format!("[p{k}t{j}]")).collect();
+        fc.push(format!("{chain}concat=n={n}:v=0:a=1[t{j}]"));
+    }
+    let dir = PathBuf::from(&job.dir);
+    let base = file_safe(&job.base);
+    let name_of = |i: usize| job.names.get(i).cloned().unwrap_or_else(|| format!("Piste {}", i + 1));
+    let mut maps: Vec<(String, PathBuf)> = Vec::new();
+    if job.separate || job.tracks.len() == 1 {
+        for (i, &j) in job.tracks.iter().enumerate() {
+            maps.push((format!("[t{j}]"), dir.join(format!("{base} - {}.{ext}", file_safe(&name_of(i))))));
+        }
+    } else {
+        let ins: String = job.tracks.iter().map(|j| format!("[t{j}]")).collect();
+        fc.push(format!("{ins}amix=inputs={}:normalize=0:duration=longest,alimiter=limit=0.97[mix]", job.tracks.len()));
+        let names: Vec<String> = (0..job.tracks.len()).map(name_of).collect();
+        maps.push(("[mix]".into(), dir.join(format!("{base} - {}.{ext}", file_safe(&names.join(" + "))))));
+    }
+    let mut args: Vec<String> = vec!["-y".into(), "-i".into(), p.main.clone(), "-filter_complex".into(), fc.join(";")];
+    for (label, out) in &maps {
+        args.extend(["-map".into(), label.clone(), "-vn".into()]);
+        if ext == "mp3" {
+            args.extend(["-c:a".into(), "libmp3lame".into(), "-b:a".into(), "192k".into()]);
+        } else {
+            args.extend(["-c:a".into(), "pcm_s16le".into()]);
+        }
+        args.extend(["-t".into(), format!("{total:.3}"), out.to_string_lossy().into_owned()]);
+    }
+    Ok((args, maps.into_iter().map(|(_, o)| o).collect(), total))
+}
+
+/// Lance l'extraction audio et rapporte la progression (0..1).
+pub fn run_audio(ffmpeg_path: &Path, job: &AudioJob, log: &Path, progress: &dyn Fn(f64)) -> Result<Vec<PathBuf>, String> {
+    let info = ffmpeg::probe(ffmpeg_path, Path::new(&job.project.main))?;
+    let (args, outs, total) = audio_plan(job, info.audio_streams)?;
+    std::fs::create_dir_all(&job.dir).map_err(|e| e.to_string())?;
+    if let Err(e) = run_pass(ffmpeg_path, &args, log, total, progress) {
+        for o in &outs {
+            let _ = std::fs::remove_file(o);
+        }
+        return Err(e.replace("L'export a échoué", "L'extraction a échoué"));
+    }
+    progress(1.0);
+    Ok(outs)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,6 +449,50 @@ mod tests {
         assert!(!plan.two_pass);
         let small = plan_for(&Project { target_mb: Some(10), ..p.clone() });
         assert!(small.two_pass && small.video.contains(&"9272k".to_string()), "{:?}", small.video);
+    }
+
+    #[test]
+    fn audio_extraction_plan() {
+        let project = Project {
+            main: "clip.mp4".into(),
+            track_count: 4,
+            mix_first: true,
+            volumes: vec![1.0, 0.5, 1.0, 2.0],
+            pieces: vec![
+                Piece { src: None, start: 1.0, end: 3.0, volume: 1.0 },
+                Piece { src: Some("b.mp4".into()), start: 0.0, end: 1.0, volume: 1.0 },
+                Piece { src: None, start: 5.0, end: 6.5, volume: 1.0 },
+            ],
+            overlays: vec![],
+            output: String::new(),
+            target_mb: None,
+        };
+        let job = AudioJob {
+            project: project.clone(),
+            tracks: vec![2, 3],
+            names: vec!["Micro".into(), "Soundboard".into()],
+            separate: false,
+            format: "mp3".into(),
+            dir: "/tmp/x".into(),
+            base: "Clip: test".into(),
+        };
+        let (args, outs, total) = audio_plan(&job, 5).unwrap();
+        assert!((total - 4.5).abs() < 1e-9);
+        let fc = &args[4];
+        assert!(fc.contains("[0:a:3]atrim=start=1.000:end=3.000") && fc.contains("[0:a:4]"), "piste 0 = mixage, décalage de 1");
+        assert!(fc.contains("volume=2.000"));
+        assert!(fc.contains("concat=n=3:v=0:a=1[t2]") && fc.contains("amix=inputs=2"));
+        assert!(!fc.contains("[0:a:1]"), "pistes non cochées absentes");
+        assert_eq!(outs.len(), 1);
+        assert!(outs[0].to_string_lossy().ends_with("Clip_ test - Micro + Soundboard.mp3"));
+        assert!(args.contains(&"libmp3lame".to_string()));
+        let sep = AudioJob { separate: true, format: "wav".into(), ..job.clone() };
+        let (args, outs, _) = audio_plan(&sep, 5).unwrap();
+        assert_eq!(outs.len(), 2);
+        assert!(args.contains(&"pcm_s16le".to_string()) && !args[4].contains("amix"));
+        assert!(audio_plan(&AudioJob { tracks: vec![4], ..job.clone() }, 5).is_err());
+        assert!(audio_plan(&AudioJob { tracks: vec![], ..job.clone() }, 5).is_err());
+        assert!(audio_plan(&job, 0).is_err());
     }
 
     #[test]

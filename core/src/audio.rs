@@ -25,6 +25,7 @@ pub enum Kind {
     Game,
     Voice,
     Mic,
+    Soundboard,
 }
 
 impl Kind {
@@ -33,9 +34,14 @@ impl Kind {
             Kind::Game => "Jeu",
             Kind::Voice => "Vocal",
             Kind::Mic => "Micro",
+            Kind::Soundboard => "Soundboard",
         }
     }
 }
+
+/// Nombre de sources que la piste Jeu peut mélanger (une par application quand
+/// aucun jeu n'est détecté).
+pub const GAME_SLOTS: usize = 8;
 
 struct Ring {
     file: File,
@@ -46,6 +52,12 @@ struct Ring {
 }
 
 impl Ring {
+    fn open(path: &Path, cap: u64) -> std::io::Result<Ring> {
+        let file = OpenOptions::new().read(true).write(true).create(true).truncate(true).open(path)?;
+        file.set_len(cap * FRAME as u64)?;
+        Ok(Ring { file, cap, written: 0 })
+    }
+
     fn write_at(&mut self, frame: u64, data: &[u8]) -> std::io::Result<()> {
         let mut pos = frame % self.cap;
         let mut rest = data;
@@ -71,32 +83,95 @@ impl Ring {
         }
         self.written = frame;
     }
+
+    /// Lit `count` trames à partir de `start` dans `out` ; ce qui n'existe pas reste à zéro.
+    fn read_into(&mut self, start: i64, count: u64, out: &mut [u8]) {
+        let lo = self.written.saturating_sub(self.cap) as i64;
+        let hi = self.written as i64;
+        let a = start.max(lo);
+        let b = (start + count as i64).min(hi);
+        if b <= a {
+            return;
+        }
+        let mut f = a as u64;
+        let end = b as u64;
+        while f < end {
+            let pos = f % self.cap;
+            let n = (end - f).min(self.cap - pos);
+            let off = ((f as i64 - start) as usize) * FRAME;
+            let len = n as usize * FRAME;
+            if self.file.seek(SeekFrom::Start(pos * FRAME as u64)).is_err()
+                || self.file.read_exact(&mut out[off..off + len]).is_err()
+            {
+                break;
+            }
+            f += n;
+        }
+    }
 }
 
+/// Une piste audio : une ou plusieurs sources (emplacements), chacune dans son
+/// tampon circulaire sur disque, toutes calées sur la même horloge. À la lecture,
+/// les sources sont additionnées.
 pub struct Track {
     pub kind: Kind,
+    /// Nom affiché (et écrit dans le clip).
+    pub label: String,
     epoch: Instant,
-    ring: Mutex<Ring>,
+    cap: u64,
+    /// Retard appliqué aux paquets reçus (trames).
+    delay: u64,
+    path: PathBuf,
+    slots: Vec<Mutex<Option<Ring>>>,
     /// Vrai dès qu'une source alimente réellement la piste.
     pub active: AtomicBool,
 }
 
 impl Track {
-    fn new(kind: Kind, epoch: Instant, path: &Path, seconds: u64) -> std::io::Result<Track> {
+    pub fn new(kind: Kind, epoch: Instant, path: &Path, seconds: u64) -> std::io::Result<Track> {
+        Track::with_slots(kind, kind.label().to_string(), epoch, path, seconds, 1, 0)
+    }
+
+    pub fn with_slots(
+        kind: Kind,
+        label: String,
+        epoch: Instant,
+        path: &Path,
+        seconds: u64,
+        slots: usize,
+        delay_ms: u64,
+    ) -> std::io::Result<Track> {
         let cap = seconds * RATE;
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(path)?;
-        file.set_len(cap * FRAME as u64)?;
-        Ok(Track {
+        let t = Track {
             kind,
+            label,
             epoch,
-            ring: Mutex::new(Ring { file, cap, written: 0 }),
+            cap,
+            delay: delay_ms * RATE / 1000,
+            path: path.to_path_buf(),
+            slots: (0..slots.max(1)).map(|_| Mutex::new(None)).collect(),
             active: AtomicBool::new(false),
-        })
+        };
+        // Le premier emplacement est créé tout de suite : une erreur disque se voit au démarrage.
+        *t.slots[0].lock().unwrap() = Some(Ring::open(&t.slot_path(0), cap)?);
+        Ok(t)
+    }
+
+    pub fn slot_count(&self) -> usize {
+        self.slots.len()
+    }
+
+    fn slot_path(&self, i: usize) -> PathBuf {
+        if i == 0 {
+            self.path.clone()
+        } else {
+            self.path.with_extension(format!("{i}.pcm"))
+        }
+    }
+
+    /// Fichiers de tampon créés par la piste (à effacer à l'arrêt).
+    pub fn files(&self) -> Vec<PathBuf> {
+        (0..self.slots.len()).map(|i| self.slot_path(i)).collect()
     }
 
     fn frames_at(&self, t: Instant) -> u64 {
@@ -105,13 +180,25 @@ impl Track {
 
     /// Ajoute un paquet PCM (16 bits stéréo 48 kHz) reçu à l'instant `arrival`.
     pub fn push(&self, data: &[u8], arrival: Instant) {
+        self.push_slot(0, data, arrival)
+    }
+
+    /// Comme `push`, dans l'emplacement `slot` (créé au premier usage).
+    pub fn push_slot(&self, slot: usize, data: &[u8], arrival: Instant) {
         let n = (data.len() / FRAME) as u64;
-        if n == 0 {
+        if n == 0 || slot >= self.slots.len() {
             return;
         }
-        let end = self.frames_at(arrival);
+        let end = self.frames_at(arrival) + self.delay;
         let start = end.saturating_sub(n);
-        let mut r = self.ring.lock().unwrap();
+        let mut guard = self.slots[slot].lock().unwrap();
+        if guard.is_none() {
+            match Ring::open(&self.slot_path(slot), self.cap) {
+                Ok(r) => *guard = Some(r),
+                Err(_) => return,
+            }
+        }
+        let r = guard.as_mut().unwrap();
         if start > r.written + GAP_TOL {
             r.silence_until(start);
         } else if r.written > start + LEAD_TOL {
@@ -124,29 +211,27 @@ impl Track {
     }
 
     /// Lit `count` trames à partir de la trame `start` ; ce qui n'existe pas est du silence.
+    /// Les emplacements sont additionnés (avec écrêtage).
     pub fn read(&self, start: i64, count: u64) -> Vec<u8> {
         let mut out = vec![0u8; count as usize * FRAME];
-        let mut r = self.ring.lock().unwrap();
-        let lo = r.written.saturating_sub(r.cap) as i64;
-        let hi = r.written as i64;
-        let a = start.max(lo);
-        let b = (start + count as i64).min(hi);
-        if b <= a {
-            return out;
-        }
-        let mut f = a as u64;
-        let end = b as u64;
-        while f < end {
-            let pos = f % r.cap;
-            let n = (end - f).min(r.cap - pos);
-            let off = ((f as i64 - start) as usize) * FRAME;
-            let len = n as usize * FRAME;
-            if r.file.seek(SeekFrom::Start(pos * FRAME as u64)).is_err()
-                || r.file.read_exact(&mut out[off..off + len]).is_err()
-            {
-                break;
+        let mut tmp: Vec<u8> = Vec::new();
+        let mut first = true;
+        for slot in &self.slots {
+            let mut guard = slot.lock().unwrap();
+            let Some(r) = guard.as_mut() else { continue };
+            if first {
+                r.read_into(start, count, &mut out);
+                first = false;
+                continue;
             }
-            f += n;
+            tmp.clear();
+            tmp.resize(out.len(), 0);
+            r.read_into(start, count, &mut tmp);
+            for (o, t) in out.chunks_exact_mut(2).zip(tmp.chunks_exact(2)) {
+                let sum = i16::from_le_bytes([o[0], o[1]]) as i32 + i16::from_le_bytes([t[0], t[1]]) as i32;
+                let v = sum.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+                o.copy_from_slice(&v.to_le_bytes());
+            }
         }
         out
     }
@@ -158,6 +243,7 @@ pub struct Shared {
     /// Application vocale et jeu, suivis en permanence par le moteur.
     pub apps: Arc<Apps>,
     pub mic: String,
+    pub cfg: Config,
 }
 
 pub struct AudioEngine {
@@ -173,7 +259,7 @@ impl AudioEngine {
     pub fn start(cfg: &Config, dir: &Path, apps: Arc<Apps>) -> Result<AudioEngine, String> {
         let epoch = Instant::now();
         let epoch_sys = SystemTime::now();
-        let shared = Arc::new(Shared { stop: AtomicBool::new(false), apps, mic: cfg.mic.clone() });
+        let shared = Arc::new(Shared { stop: AtomicBool::new(false), apps, mic: cfg.mic.clone(), cfg: cfg.clone() });
         let mut kinds = Vec::new();
         if cfg.record_game {
             kinds.push(Kind::Game);
@@ -184,6 +270,9 @@ impl AudioEngine {
         if cfg.record_mic && cfg.mic != "none" {
             kinds.push(Kind::Mic);
         }
+        if cfg.record_soundboard && !cfg.soundboard_app.is_empty() {
+            kinds.push(Kind::Soundboard);
+        }
         let seconds = cfg.buffer_seconds as u64 + 30;
         let mut tracks = Vec::new();
         let mut threads = Vec::new();
@@ -191,15 +280,25 @@ impl AudioEngine {
 
         for (i, kind) in kinds.into_iter().enumerate() {
             let path = dir.join(format!("audio{i}.pcm"));
+            let (label, slots, delay) = match kind {
+                Kind::Game => (kind.label().to_string(), GAME_SLOTS, 0),
+                Kind::Soundboard => (cfg.soundboard_label.clone(), 1, cfg.soundboard_offset_ms.max(0) as u64),
+                _ => (kind.label().to_string(), 1, 0),
+            };
             let track = Arc::new(
-                Track::new(kind, epoch, &path, seconds).map_err(|e| format!("tampon audio : {e}"))?,
+                Track::with_slots(kind, label, epoch, &path, seconds, slots, delay)
+                    .map_err(|e| format!("tampon audio : {e}"))?,
             );
-            files.push(path);
+            files.extend(track.files());
             tracks.push(track.clone());
             let shared = shared.clone();
-            threads.push(std::thread::spawn(move || {
-                crate::capture::capture_loop(track, shared)
-            }));
+            if kind == Kind::Soundboard {
+                // La lecture du tube peut bloquer si la soundboard se fige : ce fil
+                // n'est pas attendu à l'arrêt (il s'arrête seul au prochain paquet).
+                std::thread::spawn(move || crate::soundboard::capture_loop(track, shared));
+            } else {
+                threads.push(std::thread::spawn(move || crate::capture::capture_loop(track, shared)));
+            }
         }
         Ok(AudioEngine { epoch, epoch_sys, tracks, shared, threads, files })
     }

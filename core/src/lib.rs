@@ -8,6 +8,7 @@ pub mod export;
 pub mod ffmpeg;
 pub mod recorder;
 pub mod sound;
+pub mod soundboard;
 pub mod watch;
 
 use audio::AudioEngine;
@@ -37,6 +38,9 @@ pub struct Status {
     pub game: Option<String>,
     /// Dernier message d'erreur de la capture, pour le diagnostic.
     pub error: Option<String>,
+    /// Piste Soundboard : "off" (désactivée), "absent" (soundboard fermée),
+    /// "no_stream" (ouverte mais sans flux pour Clipo), "ok".
+    pub soundboard: String,
 }
 
 pub struct Engine {
@@ -68,7 +72,7 @@ impl Engine {
         let _ = std::fs::create_dir_all(&tmp);
         let ffmpeg_ok = ffmpeg::is_available(&ffmpeg);
         let _ = std::fs::create_dir_all(&cfg.clips_dir);
-        let watcher = AppWatcher::start(&cfg.voice_app, &cfg.game_app);
+        let watcher = AppWatcher::start(&cfg.voice_app, &cfg.game_app, &cfg.soundboard_app);
         Engine { cfg, ffmpeg, pipeline: None, ffmpeg_ok, recorder: None, audio: None, tmp, start_error: None, watcher, game_gone: None }
     }
 
@@ -182,14 +186,18 @@ impl Engine {
             || old.monitor != c.monitor
             || old.capture_cursor != c.capture_cursor
             || old.capture_window != c.capture_window;
-        let apps_changed = old.voice_app != c.voice_app || old.game_app != c.game_app;
+        let apps_changed =
+            old.voice_app != c.voice_app || old.game_app != c.game_app || old.soundboard_app != c.soundboard_app;
         let restart = capture_changed
             || apps_changed
             || old.buffer_seconds != c.buffer_seconds
             || old.mic != c.mic
             || old.record_game != c.record_game
             || old.record_voice != c.record_voice
-            || old.record_mic != c.record_mic;
+            || old.record_mic != c.record_mic
+            || old.record_soundboard != c.record_soundboard
+            || old.soundboard_label != c.soundboard_label
+            || old.soundboard_offset_ms != c.soundboard_offset_ms;
         if capture_changed {
             self.pipeline = None;
         }
@@ -197,7 +205,7 @@ impl Engine {
             self.stop_buffer();
         }
         if apps_changed {
-            self.watcher = AppWatcher::start(&c.voice_app, &c.game_app);
+            self.watcher = AppWatcher::start(&c.voice_app, &c.game_app, &c.soundboard_app);
         }
         // Un réglage modifié permet de retenter un démarrage qui avait échoué.
         self.start_error = None;
@@ -304,10 +312,24 @@ impl Engine {
             tracks: self
                 .audio
                 .as_ref()
-                .map(|a| a.tracks.iter().map(|t| t.kind.label().to_string()).collect())
+                .map(|a| a.tracks.iter().map(|t| t.label.clone()).collect())
                 .unwrap_or_default(),
             game: self.watcher.apps.game(),
             error,
+            soundboard: {
+                use std::sync::atomic::Ordering::Relaxed;
+                let apps = &self.watcher.apps;
+                if !self.cfg.record_soundboard {
+                    "off"
+                } else if apps.soundboard_pid.load(Relaxed) == 0 {
+                    "absent"
+                } else if !apps.soundboard_stream.load(Relaxed) {
+                    "no_stream"
+                } else {
+                    "ok"
+                }
+                .to_string()
+            },
         }
     }
 }
