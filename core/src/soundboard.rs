@@ -158,21 +158,35 @@ pub fn capture_loop(track: Arc<Track>, shared: Arc<Shared>) {
             continue;
         }
         // Le tube n'existe que si la soundboard le publie (version à jour).
+        let set_error = |e: String| *apps.soundboard_error.lock().unwrap() = e;
         match std::fs::OpenOptions::new().read(true).open(PIPE_NAME) {
             Ok(pipe) => {
                 let keep = || !shared.stop.load(Ordering::Relaxed) && apps.soundboard_pid.load(Ordering::Relaxed) == pid;
-                let connected = || apps.soundboard_stream.store(true, Ordering::Relaxed);
+                let connected = || {
+                    set_error(String::new());
+                    apps.soundboard_stream.store(true, Ordering::Relaxed);
+                };
                 if let Err(e) = run_stream(pipe, &track, &keep, &connected) {
-                    eprintln!("[clipo] soundboard : {e}");
+                    set_error(format!("flux interrompu : {e}"));
                 }
             }
-            Err(_) => {}
+            Err(e) => set_error(explain_open_error(&e)),
         }
         apps.soundboard_stream.store(false, Ordering::Relaxed);
         track.active.store(false, Ordering::Relaxed);
         nap(&shared, Duration::from_secs(2));
     }
     apps.soundboard_stream.store(false, Ordering::Relaxed);
+}
+
+/// Message lisible pour un échec d'ouverture du tube.
+pub fn explain_open_error(e: &std::io::Error) -> String {
+    match e.raw_os_error() {
+        Some(2) => "la soundboard ne publie pas de flux (version trop ancienne ?)".into(),
+        Some(5) => "accès refusé : la soundboard et Clipo ne tournent pas avec les mêmes droits (l'une est lancée en administrateur ?)".into(),
+        Some(231) => "flux déjà utilisé par un autre programme".into(),
+        _ => format!("connexion impossible : {e}"),
+    }
 }
 
 #[cfg(test)]

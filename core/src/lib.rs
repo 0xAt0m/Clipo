@@ -41,6 +41,8 @@ pub struct Status {
     /// Piste Soundboard : "off" (désactivée), "absent" (soundboard fermée),
     /// "no_stream" (ouverte mais sans flux pour Clipo), "ok".
     pub soundboard: String,
+    /// Détail de l'échec de connexion à la soundboard (vide si aucun).
+    pub soundboard_error: String,
 }
 
 pub struct Engine {
@@ -330,6 +332,7 @@ impl Engine {
                 }
                 .to_string()
             },
+            soundboard_error: self.watcher.apps.soundboard_error.lock().unwrap().clone(),
         }
     }
 }

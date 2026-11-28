@@ -16,6 +16,8 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri_plugin_notification::NotificationExt as _;
+use tauri_plugin_updater::UpdaterExt as _;
 
 struct AppState {
     engine: Mutex<Engine>,
@@ -23,6 +25,98 @@ struct AppState {
     overlay_seq: AtomicU32,
     /// Raccourci d'activation du buffer, lisible sans verrouiller le moteur.
     toggle_key: Mutex<String>,
+    /// Mise à jour trouvée au démarrage, en attente de l'accord de l'utilisateur.
+    update: Mutex<Option<tauri_plugin_updater::Update>>,
+}
+
+// ───────────────────────────── Mises à jour ─────────────────────────────
+// Une seule vérification, au démarrage. Rien n'est installé sans l'accord de
+// l'utilisateur. Les mises à jour sont signées : une installation de Clipo
+// n'accepte que celles signées avec la clé du projet (clé publique dans tauri.conf.json).
+
+#[derive(serde::Serialize, Clone)]
+struct UpdateInfo {
+    version: String,
+    current: String,
+    notes: String,
+}
+
+fn update_info(u: &tauri_plugin_updater::Update) -> UpdateInfo {
+    UpdateInfo { version: u.version.clone(), current: u.current_version.clone(), notes: u.body.clone().unwrap_or_default() }
+}
+
+fn check_update(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        // Avant de quitter pour lancer l'installateur : arrêt propre de la capture
+        // (ffmpeg doit être fermé pour que l'installateur puisse le remplacer).
+        let h = app.clone();
+        let updater = app
+            .updater_builder()
+            .on_before_exit(move || {
+                if let Ok(mut e) = h.state::<AppState>().engine.try_lock() {
+                    e.stop_buffer();
+                }
+            })
+            .build();
+        let update = match updater {
+            Ok(u) => u.check().await,
+            Err(e) => Err(e),
+        };
+        match update {
+            Ok(Some(u)) => {
+                let info = update_info(&u);
+                *app.state::<AppState>().update.lock().unwrap() = Some(u);
+                announce_update(&app, &info);
+            }
+            Ok(None) => {}
+            Err(e) => eprintln!("[clipo] vérification des mises à jour : {e}"),
+        }
+    });
+}
+
+/// Annonce : notification Windows, entrée dans le menu de l'icône, bandeau dans la fenêtre.
+fn announce_update(app: &AppHandle, info: &UpdateInfo) {
+    let _ = app
+        .notification()
+        .builder()
+        .title(format!("Clipo {} est disponible", info.version))
+        .body("Ouvrez Clipo (ou le menu de son icône) pour l'installer.")
+        .show();
+    if let Some(tray) = app.tray_by_id("clipo") {
+        let _ = tray.set_tooltip(Some(format!("Clipo · mise à jour {} disponible", info.version)));
+        if let Ok(menu) = tray_menu(app, Some(&info.version)) {
+            let _ = tray.set_menu(Some(menu));
+        }
+    }
+    let _ = app.emit("update-available", info.clone());
+}
+
+#[tauri::command]
+fn get_update(state: State<AppState>) -> Option<UpdateInfo> {
+    state.update.lock().unwrap().as_ref().map(update_info)
+}
+
+/// Télécharge, vérifie la signature et lance l'installateur (Clipo se ferme puis redémarre).
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    let update = app.state::<AppState>().update.lock().unwrap().clone().ok_or("Aucune mise à jour en attente.")?;
+    let h = app.clone();
+    let mut done = 0usize;
+    update
+        .download_and_install(
+            move |chunk, total| {
+                done += chunk;
+                if let Some(t) = total.filter(|t| *t > 0) {
+                    let _ = h.emit("update-progress", done as f64 / t as f64);
+                }
+            },
+            || {},
+        )
+        .await
+        .map_err(|e| format!("Mise à jour impossible : {e}"))?;
+    // Sous Windows, l'installateur a déjà pris le relais ; ailleurs, on redémarre.
+    app.restart();
 }
 
 fn show_main(app: &AppHandle) {
@@ -400,19 +494,33 @@ fn list_mics() -> Vec<String> {
 
 // ───────────────────────────── Démarrage ─────────────────────────────
 
-fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+/// Menu de l'icône ; `update` : version disponible à installer, le cas échéant.
+fn tray_menu(app: &AppHandle, update: Option<&str>) -> tauri::Result<Menu<tauri::Wry>> {
     let open = MenuItem::with_id(app, "open", "Ouvrir Clipo", true, None::<&str>)?;
     let clip = MenuItem::with_id(app, "clip", "Enregistrer un clip", true, None::<&str>)?;
     let toggle = MenuItem::with_id(app, "toggle", "Activer / désactiver le buffer", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quitter", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&open, &clip, &toggle, &sep, &quit])?;
+    match update {
+        Some(v) => {
+            let up = MenuItem::with_id(app, "update", format!("Installer la mise à jour {v}…"), true, None::<&str>)?;
+            let sep2 = PredefinedMenuItem::separator(app)?;
+            Menu::with_items(app, &[&up, &sep2, &open, &clip, &toggle, &sep, &quit])
+        }
+        None => Menu::with_items(app, &[&open, &clip, &toggle, &sep, &quit]),
+    }
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let menu = tray_menu(app, None)?;
     let mut tray = TrayIconBuilder::with_id("clipo")
         .tooltip("Clipo")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => show_main(app),
+            // La fenêtre affiche le bandeau de mise à jour et son bouton « Installer ».
+            "update" => show_main(app),
             "clip" => save_clip(app),
             "toggle" => toggle_buffer(app),
             "quit" => {
@@ -443,6 +551,8 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_drag::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--minimized"]),
@@ -467,6 +577,8 @@ fn main() {
             get_status,
             save_clip_now,
             toggle_buffer_now,
+            get_update,
+            install_update,
             extract_audio,
             copy_files,
             list_clips,
@@ -503,8 +615,11 @@ fn main() {
                 saving: AtomicBool::new(false),
                 overlay_seq: AtomicU32::new(0),
                 toggle_key: Mutex::new(String::new()),
+                update: Mutex::new(None),
             });
             build_tray(&handle)?;
+            // Une seule vérification des mises à jour, au démarrage.
+            check_update(&handle);
             if let Err(e) = register_hotkeys(&handle, &hotkey, &toggle) {
                 eprintln!("[clipo] {e}");
             }

@@ -108,7 +108,9 @@ function paintSoundboardState() {
   n.textContent = {
     off: '',
     absent: 'soundboard fermée : la piste reprendra à son lancement',
-    no_stream: 'soundboard ouverte, mais elle n\'envoie pas encore ses sons à Clipo (mise à jour nécessaire)',
+    no_stream: status.soundboard_error
+      ? `soundboard ouverte, mais pas de flux : ${status.soundboard_error}`
+      : 'soundboard ouverte, connexion en cours (le buffer doit être actif)',
     ok: 'connectée : uniquement les sons, sans la voix',
   }[status.soundboard] ?? '';
 }
@@ -1667,6 +1669,36 @@ function captureEditorKey(btn, id) {
 }
 
 // ───────────────────────────── Démarrage ─────────────────────────────
+// ── Mise à jour : annoncée par un bandeau ; rien n'est installé sans clic.
+let pendingUpdate = null;
+function showUpdate(u) {
+  pendingUpdate = u;
+  if (sessionStorage.getItem('clipo-update-later') === u.version) return;
+  $('#update-text').textContent = `Clipo ${u.version} est disponible (version actuelle : ${u.current}).`;
+  $('#update-bar').title = u.notes || '';
+  $('#update-go').disabled = false;
+  $('#update-later').hidden = false;
+  $('#update-bar').hidden = false;
+}
+$('#update-later').onclick = () => {
+  try { sessionStorage.setItem('clipo-update-later', pendingUpdate?.version ?? ''); } catch (e) {}
+  $('#update-bar').hidden = true;
+};
+$('#update-go').onclick = async () => {
+  if (!pendingUpdate) return;
+  if (ed) await closeEditor();
+  $('#update-go').disabled = true;
+  $('#update-later').hidden = true;
+  $('#update-text').textContent = `Téléchargement de Clipo ${pendingUpdate.version}…`;
+  try {
+    // Clipo se ferme, l'installateur affiche sa progression, puis Clipo redémarre.
+    await invoke('install_update');
+  } catch (err) {
+    fail(err);
+    showUpdate(pendingUpdate);
+  }
+};
+
 async function init() {
   bindSettings();
   await refreshStatus();
@@ -1679,6 +1711,11 @@ async function init() {
   });
   listen('clip-error', e => fail(e.payload));
   listen('status-changed', refreshStatus);
+  listen('update-available', e => showUpdate(e.payload));
+  listen('update-progress', e => {
+    $('#update-text').textContent = `Téléchargement de Clipo ${pendingUpdate?.version ?? ''}… ${Math.round(e.payload * 100)} %`;
+  });
+  invoke('get_update').then(u => u && showUpdate(u)).catch(() => {});
   listen('export-progress', e => { $('#export-bar').style.width = `${Math.round(e.payload * 100)}%`; });
 }
 init();

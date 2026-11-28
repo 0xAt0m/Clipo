@@ -105,6 +105,19 @@ occupant tout l'écran. Sans jeu détecté, c'est l'écran choisi dans Réglages
 **Partager** prépare un fichier compressé temporaire et l'affiche dans une fenêtre : glissez-le
 dans Discord. **Enregistrer une copie** crée un nouveau clip avec le montage, sans toucher à l'original.
 
+### Mises à jour
+
+Au démarrage, Clipo lit `latest.json` dans la dernière release GitHub. Si une version plus
+récente existe : notification Windows, entrée « Installer la mise à jour » dans le menu de
+l'icône, bandeau dans la fenêtre. Rien n'est installé sans clic. L'installateur est vérifié
+(signature) avant d'être lancé, puis Clipo redémarre.
+
+Publier : monter la version (`app/tauri.conf.json`, `app/Cargo.toml`, `core/Cargo.toml`),
+écrire `notes/v<version>.md`, pousser sur `main`. Le build signe l'installateur avec le secret
+`TAURI_SIGNING_PRIVATE_KEY` du dépôt et publie la release avec `latest.json`. Sans ce secret,
+rien n'est publié. **La clé privée ne doit jamais être perdue** : sans elle, les installations
+existantes ne pourront plus accepter de mise à jour.
+
 ### Son de confirmation
 
 Deux notes brèves, la seconde un ton plus haut. Réglages → Clip permet de le couper ou de le
