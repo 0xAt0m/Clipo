@@ -1464,10 +1464,11 @@ function fillSettings() {
   $('#s-toggle').textContent = prettyKey(cfg.toggle_hotkey);
   $('#s-toggle-clear').hidden = !cfg.toggle_hotkey;
   $('#s-mode').value = cfg.buffer_mode;
+  $('#s-onlaunch').checked = cfg.buffer_on_launch !== false;
   $('#s-mode-hint').textContent = {
     game: "démarre au lancement d'un jeu, s'arrête 10 s après sa fermeture",
     always: 'tourne tout le temps, même sans jeu (sollicite le GPU)',
-    manual: cfg.toggle_hotkey ? `${prettyKey(cfg.toggle_hotkey)} l'allume et l'éteint ; éteint au lancement de Clipo` : 'choisissez ci-dessous un raccourci pour l\'allumer et l\'éteindre',
+    manual: cfg.toggle_hotkey ? `${prettyKey(cfg.toggle_hotkey)} l'allume et l'éteint` : 'choisissez ci-dessous un raccourci pour l\'allumer et l\'éteindre',
   }[cfg.buffer_mode] || '';
   fillEditorKeys();
   $('#s-dir').textContent = cfg.clips_dir;
@@ -1537,7 +1538,8 @@ function bindSettings() {
   on('#s-mic', 'mic', e => e.value);
   on('#s-sb', 'record_soundboard', e => e.checked);
   $('#s-sblabel').onchange = async () => { await setConfig({ soundboard_label: $('#s-sblabel').value.trim() || 'Soundboard' }); fillSettings(); };
-  on('#s-sbapp', 'soundboard_app', e => e.value.trim() || 'Soundboard.exe');
+  on('#s-sbapp', 'soundboard_app', e => e.value.trim() || 'Echobox.exe');
+  on('#s-onlaunch', 'buffer_on_launch', e => e.checked);
   on('#s-sboff', 'soundboard_offset_ms', e => Number(e.value));
   $('#s-sboff').oninput = () => { $('#s-sboff-val').textContent = `${$('#s-sboff').value} ms`; };
   on('#s-height', 'height', e => Number(e.value));

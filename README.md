@@ -45,7 +45,9 @@ Réglages → Clip → **Buffer actif** :
 |---|---|
 | Uniquement en jeu (défaut) | Démarre dès qu'un jeu est détecté, s'arrête 10 s après sa fermeture. Pastille bleue « En veille » hors jeu : aucune capture, GPU au repos. |
 | En permanence | Tourne tout le temps, même sur le bureau (sollicite le GPU). |
-| Au raccourci | Alt + F9 (modifiable) l'allume et l'éteint, avec une note brève aiguë ou grave. Éteint à chaque lancement de Clipo. |
+| Au raccourci | Alt + F9 (modifiable) l'allume et l'éteint, avec une note brève aiguë ou grave. |
+
+**Lancer le buffer au démarrage de Clipo** (Réglages → Clip) : allumé ou éteint au lancement, quel que soit le mode (par défaut : éteint en mode « Au raccourci », allumé sinon).
 
 Dans tous les modes, le raccourci d'activation, la pastille et le menu de l'icône servent d'interrupteur.
 
@@ -83,7 +85,7 @@ mélangée, sauf l'application vocale, la soundboard et Clipo (8 applications au
 
 ### Piste « Soundboard »
 
-Uniquement les sons de la soundboard (`Soundboard.exe`), sans la voix. La capture par
+Uniquement les sons de la soundboard Echobox (`Echobox.exe`), sans la voix. La capture par
 application de Windows ne peut pas servir ici : elle prend tous les flux d'un processus,
 quel que soit l'appareil de sortie, donc aussi le flux voix + sons envoyé à CABLE Input.
 La soundboard publie elle-même une copie de son mélange « sons seuls » dans le tube nommé

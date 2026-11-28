@@ -41,6 +41,9 @@ pub struct Config {
     /// Interrupteur du buffer (pastille, menu, raccourci). En mode « manual »,
     /// il repart éteint à chaque lancement.
     pub buffer_enabled: bool,
+    /// Allumer le buffer au lancement de Clipo. Absent des anciennes configurations :
+    /// déduit du mode (éteint en mode « au raccourci », allumé sinon).
+    pub buffer_on_launch: Option<bool>,
     /// Quand le buffer tourne : "game" (pendant un jeu), "always" (en permanence)
     /// ou "manual" (allumé et éteint au raccourci).
     pub buffer_mode: String,
@@ -86,11 +89,12 @@ impl Default for Config {
             record_voice: true,
             record_mic: true,
             record_soundboard: true,
-            soundboard_app: "Soundboard.exe".into(),
+            soundboard_app: "Echobox.exe".into(),
             soundboard_label: "Soundboard".into(),
             soundboard_offset_ms: 40,
             autostart: false,
             buffer_enabled: true,
+            buffer_on_launch: None,
             buffer_mode: "game".into(),
             toggle_hotkey: "Alt+F9".into(),
             editor_keys: Default::default(),
@@ -140,6 +144,10 @@ impl Config {
         self.audio_offset_ms = self.audio_offset_ms.clamp(-1000, 1000);
         self.soundboard_offset_ms = self.soundboard_offset_ms.clamp(0, 500);
         self.soundboard_app = self.soundboard_app.trim().to_string();
+        // La soundboard s'appelle désormais Echobox : l'ancien nom par défaut suit.
+        if self.soundboard_app.eq_ignore_ascii_case("Soundboard.exe") {
+            self.soundboard_app = "Echobox.exe".into();
+        }
         let label = self.soundboard_label.trim();
         self.soundboard_label = if label.is_empty() { "Soundboard".into() } else { label.chars().take(24).collect() };
         if self.game_app.trim().is_empty() {
@@ -153,6 +161,9 @@ impl Config {
         }
         if !["game", "always", "manual"].contains(&self.buffer_mode.as_str()) {
             self.buffer_mode = "game".into();
+        }
+        if self.buffer_on_launch.is_none() {
+            self.buffer_on_launch = Some(self.buffer_mode != "manual");
         }
         self.toggle_hotkey = self.toggle_hotkey.trim().to_string();
         if self.toggle_hotkey.eq_ignore_ascii_case(&self.hotkey) {

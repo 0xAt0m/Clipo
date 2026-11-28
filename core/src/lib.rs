@@ -65,10 +65,8 @@ const GAME_GRACE: Duration = Duration::from_secs(10);
 
 impl Engine {
     pub fn new(mut cfg: Config, ffmpeg: PathBuf) -> Engine {
-        // Mode « au raccourci » : le buffer repart éteint à chaque lancement.
-        if cfg.buffer_mode == "manual" {
-            cfg.buffer_enabled = false;
-        }
+        // Réglage « Lancer le buffer au démarrage de Clipo ».
+        cfg.buffer_enabled = cfg.buffer_on_launch.unwrap_or(cfg.buffer_mode != "manual");
         let tmp = std::env::temp_dir().join("Clipo");
         let _ = std::fs::remove_dir_all(&tmp);
         let _ = std::fs::create_dir_all(&tmp);
