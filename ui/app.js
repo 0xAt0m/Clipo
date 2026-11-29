@@ -92,7 +92,7 @@ function toast(msg, opts = {}) {
 const fail = e => toast(String(e), { error: true });
 
 // Une couleur par piste, reprise dans le panneau Son et dans la timeline.
-const TRACK_COLORS = ['#4f9dff', '#b07bff', '#3ecf8e', '#f5b83d', '#ff7ab8', '#5ad1d1'];
+const TRACK_COLORS = ['#4f9dff', '#b07bff', '#3ecf8e', '#f5b83d', '#ff7ab8', '#5ad1d1', '#ff8a5c', '#a3d65c', '#8f9bff', '#d9a066'];
 const ICON_LOW = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/></svg>';
 const ICON_HIGH = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>';
 
@@ -102,6 +102,41 @@ let status = null;
 let clips = [];
 
 // État de la piste Soundboard dans les réglages.
+// Applications : celles qui ont une piste en ce moment (avec « Exclure ») et les exclues.
+function paintApps() {
+  if (!cfg || !status) return;
+  const now = $('#s-apps-now');
+  if (!now) return;
+  const ex = cfg.app_exclude || [];
+  const exKey = n => n.trim().toLowerCase().replace(/\.exe$/, '');
+  const sig = JSON.stringify([status.apps, ex, cfg.record_apps]);
+  if (now.dataset.sig === sig) return;
+  now.dataset.sig = sig;
+  now.textContent = '';
+  const apps = (status.apps || []).filter(a => !ex.some(x => exKey(x) === exKey(a.exe)));
+  if (!cfg.record_apps) now.append(el('small', 'note', 'désactivé'));
+  else if (!status.buffering) now.append(el('small', 'note', 'le buffer est arrêté'));
+  else if (!apps.length) now.append(el('small', 'note', 'aucune application ne joue de son'));
+  for (const a of apps) {
+    const chip = el('span', 'chip' + (a.active ? ' on' : ''), a.name);
+    chip.title = a.exe;
+    const b = el('button', 'x', 'Exclure');
+    b.onclick = async e => { e.preventDefault(); await setConfig({ app_exclude: [...ex, a.exe] }); fillSettings(); };
+    chip.append(b);
+    now.append(chip);
+  }
+  const box = $('#s-apps-ex');
+  box.textContent = '';
+  for (const x of ex) {
+    const chip = el('span', 'chip', x);
+    const b = el('button', 'x', '×');
+    b.title = 'Ne plus exclure';
+    b.onclick = async e => { e.preventDefault(); await setConfig({ app_exclude: ex.filter(y => y !== x) }); fillSettings(); };
+    chip.append(b);
+    box.append(chip);
+  }
+}
+
 function paintSoundboardState() {
   const n = $('#s-sbstate');
   if (!n || !status) return;
@@ -138,6 +173,7 @@ async function refreshStatus() {
   pill.title = title;
   refreshKeyHints();
   paintSoundboardState();
+  paintApps();
   $('#btn-clip').disabled = !status.buffering;
   $('#empty-key').textContent = key;
   $('#empty-len').textContent = (cfg.buffer_seconds === 60 ? '' : 'les ') + fmtBuffer(cfg.buffer_seconds);
@@ -1478,6 +1514,9 @@ function fillSettings() {
   $('#s-voiceapp').value = cfg.voice_app;
   $('#s-mic-on').checked = cfg.record_mic;
   $('#s-sb').checked = cfg.record_soundboard;
+  $('#s-apps').checked = cfg.record_apps;
+  $('#s-apps-now').dataset.sig = '';
+  paintApps();
   $('#s-sblabel').value = cfg.soundboard_label;
   $('#s-sbname').textContent = cfg.soundboard_label;
   $('#s-sbapp').value = cfg.soundboard_app;
@@ -1537,6 +1576,17 @@ function bindSettings() {
   on('#s-mic-on', 'record_mic', e => e.checked);
   on('#s-mic', 'mic', e => e.value);
   on('#s-sb', 'record_soundboard', e => e.checked);
+  on('#s-apps', 'record_apps', e => e.checked);
+  $('#s-apps-add').onkeydown = async e => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    let v = $('#s-apps-add').value.trim();
+    if (!v) return;
+    if (!/\.exe$/i.test(v)) v += '.exe';
+    $('#s-apps-add').value = '';
+    await setConfig({ app_exclude: [...(cfg.app_exclude || []), v] });
+    fillSettings();
+  };
   $('#s-sblabel').onchange = async () => { await setConfig({ soundboard_label: $('#s-sblabel').value.trim() || 'Soundboard' }); fillSettings(); };
   on('#s-sbapp', 'soundboard_app', e => e.value.trim() || 'Echobox.exe');
   on('#s-onlaunch', 'buffer_on_launch', e => e.checked);

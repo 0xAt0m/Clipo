@@ -26,6 +26,8 @@ pub enum Kind {
     Voice,
     Mic,
     Soundboard,
+    /// Une application (Spotify, Firefox…), une piste par exécutable.
+    App,
 }
 
 impl Kind {
@@ -35,13 +37,17 @@ impl Kind {
             Kind::Voice => "Vocal",
             Kind::Mic => "Micro",
             Kind::Soundboard => "Soundboard",
+            Kind::App => "Application",
         }
     }
 }
 
-/// Nombre de sources que la piste Jeu peut mélanger (une par application quand
-/// aucun jeu n'est détecté).
-pub const GAME_SLOTS: usize = 8;
+/// Nombre maximal de pistes d'applications en même temps.
+pub const MAX_APP_TRACKS: usize = 6;
+/// Sources par piste d'application (plusieurs processus racines du même programme).
+pub const APP_SLOTS: usize = 2;
+/// En dessous de ce niveau (≈ −60 dBFS), un paquet est considéré comme du silence.
+const LOUD: i16 = 32;
 
 struct Ring {
     file: File,
@@ -125,6 +131,10 @@ pub struct Track {
     slots: Vec<Mutex<Option<Ring>>>,
     /// Vrai dès qu'une source alimente réellement la piste.
     pub active: AtomicBool,
+    /// Piste d'application : nom de l'exécutable en minuscules (vide sinon).
+    pub key: String,
+    /// Position (trames) de la fin du dernier paquet audible ; 0 = jamais.
+    pub last_loud: std::sync::atomic::AtomicU64,
 }
 
 impl Track {
@@ -151,6 +161,8 @@ impl Track {
             path: path.to_path_buf(),
             slots: (0..slots.max(1)).map(|_| Mutex::new(None)).collect(),
             active: AtomicBool::new(false),
+            key: String::new(),
+            last_loud: Default::default(),
         };
         // Le premier emplacement est créé tout de suite : une erreur disque se voit au démarrage.
         *t.slots[0].lock().unwrap() = Some(Ring::open(&t.slot_path(0), cap)?);
@@ -191,6 +203,12 @@ impl Track {
         }
         let end = self.frames_at(arrival) + self.delay;
         let start = end.saturating_sub(n);
+        let loud = data[..(n as usize) * FRAME]
+            .chunks_exact(2)
+            .any(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs() > LOUD as u16);
+        if loud {
+            self.last_loud.fetch_max(end.max(1), Ordering::Relaxed);
+        }
         let mut guard = self.slots[slot].lock().unwrap();
         if guard.is_none() {
             match Ring::open(&self.slot_path(slot), self.cap) {
@@ -246,10 +264,128 @@ pub struct Shared {
     pub cfg: Config,
 }
 
+/// Pistes d'applications : créées quand une application joue du son, retirées
+/// quand plus rien d'elle ne reste dans le tampon.
+pub struct AppTracks {
+    list: Mutex<Vec<Arc<Track>>>,
+    dir: PathBuf,
+    epoch: Instant,
+    seconds: u64,
+    next: std::sync::atomic::AtomicU32,
+}
+
+impl AppTracks {
+    pub fn new(dir: &Path, epoch: Instant, seconds: u64) -> AppTracks {
+        AppTracks { list: Mutex::new(Vec::new()), dir: dir.to_path_buf(), epoch, seconds, next: Default::default() }
+    }
+
+    pub fn list(&self) -> Vec<Arc<Track>> {
+        self.list.lock().unwrap().clone()
+    }
+
+    /// Piste de l'exécutable `exe` (créée au besoin ; None si la limite est atteinte).
+    pub fn get_or_create(&self, exe: &str) -> Option<Arc<Track>> {
+        let key = exe.to_lowercase();
+        let mut list = self.list.lock().unwrap();
+        if let Some(t) = list.iter().find(|t| t.key == key) {
+            return Some(t.clone());
+        }
+        if list.len() >= MAX_APP_TRACKS {
+            return None;
+        }
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let path = self.dir.join(format!("app{id}.pcm"));
+        let mut t = Track::with_slots(Kind::App, friendly_name(exe), self.epoch, &path, self.seconds, APP_SLOTS, 0).ok()?;
+        t.key = key;
+        let t = Arc::new(t);
+        list.push(t.clone());
+        Some(t)
+    }
+
+    /// Retire les pistes sans capture en cours dont tout le son est sorti du tampon
+    /// (ou qui n'ont jamais rien joué d'audible).
+    pub fn prune(&self, capturing: &std::collections::HashSet<String>) {
+        let now = (self.epoch.elapsed().as_micros() as u64) * RATE / 1_000_000;
+        let keep_frames = (self.seconds + 5) * RATE;
+        let mut gone = Vec::new();
+        self.list.lock().unwrap().retain(|t| {
+            if capturing.contains(&t.key) {
+                return true;
+            }
+            let loud = t.last_loud.load(Ordering::Relaxed);
+            let keep = loud != 0 && now.saturating_sub(loud) < keep_frames;
+            if !keep {
+                gone.push(t.files());
+            }
+            keep
+        });
+        for f in gone.into_iter().flatten() {
+            let _ = std::fs::remove_file(f);
+        }
+    }
+
+    pub fn files(&self) -> Vec<PathBuf> {
+        self.list.lock().unwrap().iter().flat_map(|t| t.files()).collect()
+    }
+}
+
+/// Nom affiché d'une application d'après son exécutable.
+pub fn friendly_name(exe: &str) -> String {
+    let stem = exe.rsplit(['\\', '/']).next().unwrap_or(exe);
+    let stem = stem.strip_suffix(".exe").or_else(|| stem.strip_suffix(".EXE")).unwrap_or(stem);
+    let known = [
+        ("spotify", "Spotify"),
+        ("firefox", "Firefox"),
+        ("chrome", "Chrome"),
+        ("msedge", "Edge"),
+        ("opera", "Opera"),
+        ("opera_gx", "Opera GX"),
+        ("brave", "Brave"),
+        ("vivaldi", "Vivaldi"),
+        ("vlc", "VLC"),
+        ("deezer", "Deezer"),
+        ("applemusic", "Apple Music"),
+        ("itunes", "iTunes"),
+        ("tidal", "Tidal"),
+        ("steamwebhelper", "Steam"),
+        ("steam", "Steam"),
+        ("teams", "Teams"),
+        ("ms-teams", "Teams"),
+        ("slack", "Slack"),
+        ("whatsapp", "WhatsApp"),
+        ("telegram", "Telegram"),
+        ("obs64", "OBS"),
+        ("mpc-hc64", "MPC-HC"),
+        ("wmplayer", "Lecteur Windows Media"),
+        ("music.ui", "Lecteur multimédia"),
+    ];
+    let lower = stem.to_lowercase();
+    if let Some((_, n)) = known.iter().find(|(k, _)| *k == lower) {
+        return n.to_string();
+    }
+    let mut c = stem.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => "Application".into(),
+    }
+}
+
+/// Un exécutable figure-t-il dans la liste d'exclusions (avec ou sans « .exe ») ?
+pub fn is_excluded_app(exe: &str, exclude: &[String]) -> bool {
+    let norm = |s: &str| {
+        let s = s.trim().to_lowercase();
+        s.strip_suffix(".exe").map(str::to_string).unwrap_or(s)
+    };
+    let e = norm(exe);
+    !e.is_empty() && exclude.iter().any(|x| norm(x) == e)
+}
+
 pub struct AudioEngine {
     epoch: Instant,
     epoch_sys: SystemTime,
     pub tracks: Vec<Arc<Track>>,
+    /// Pistes d'applications (dynamiques).
+    pub app_tracks: Arc<AppTracks>,
     shared: Arc<Shared>,
     threads: Vec<JoinHandle<()>>,
     files: Vec<PathBuf>,
@@ -281,7 +417,7 @@ impl AudioEngine {
         for (i, kind) in kinds.into_iter().enumerate() {
             let path = dir.join(format!("audio{i}.pcm"));
             let (label, slots, delay) = match kind {
-                Kind::Game => (kind.label().to_string(), GAME_SLOTS, 0),
+                Kind::Game => (kind.label().to_string(), 1, 0),
                 Kind::Soundboard => (cfg.soundboard_label.clone(), 1, cfg.soundboard_offset_ms.max(0) as u64),
                 _ => (kind.label().to_string(), 1, 0),
             };
@@ -300,12 +436,19 @@ impl AudioEngine {
                 threads.push(std::thread::spawn(move || crate::capture::capture_loop(track, shared)));
             }
         }
-        Ok(AudioEngine { epoch, epoch_sys, tracks, shared, threads, files })
+        let app_tracks = Arc::new(AppTracks::new(dir, epoch, seconds));
+        if cfg.record_apps {
+            let (reg, sh) = (app_tracks.clone(), shared.clone());
+            threads.push(std::thread::spawn(move || crate::capture::apps_loop(reg, sh)));
+        }
+        Ok(AudioEngine { epoch, epoch_sys, tracks, app_tracks, shared, threads, files })
     }
 
     /// Accès en lecture, utilisable sans verrouiller le moteur.
     pub fn reader(&self) -> AudioReader {
-        AudioReader { epoch_sys: self.epoch_sys, tracks: self.tracks.clone() }
+        let mut tracks = self.tracks.clone();
+        tracks.extend(self.app_tracks.list());
+        AudioReader { epoch_sys: self.epoch_sys, tracks }
     }
 
     pub fn stop(mut self) {
@@ -315,6 +458,7 @@ impl AudioEngine {
         }
         let _ = self.epoch;
         self.tracks.clear();
+        self.files.extend(self.app_tracks.files());
         for f in &self.files {
             let _ = std::fs::remove_file(f);
         }
@@ -328,6 +472,25 @@ pub struct AudioReader {
 }
 
 impl AudioReader {
+    fn frames_of(&self, t: SystemTime, offset_ms: i32) -> i64 {
+        let us = match t.duration_since(self.epoch_sys) {
+            Ok(d) => d.as_micros() as i64,
+            Err(e) => -(e.duration().as_micros() as i64),
+        };
+        (us - offset_ms as i64 * 1000) * RATE as i64 / 1_000_000
+    }
+
+    /// La piste a-t-elle joué quelque chose d'audible depuis `start` ?
+    /// Les pistes fixes (jeu, vocal, micro, soundboard) sont toujours gardées.
+    pub fn keep_in_clip(&self, track: usize, start: SystemTime, offset_ms: i32) -> bool {
+        let t = &self.tracks[track];
+        if t.kind != Kind::App {
+            return true;
+        }
+        let loud = t.last_loud.load(Ordering::Relaxed);
+        loud != 0 && loud as i64 > self.frames_of(start, offset_ms)
+    }
+
     /// Extrait la fenêtre [start, end] d'une piste et l'écrit en WAV.
     pub fn write_wav(
         &self,
@@ -379,6 +542,51 @@ pub fn nap(shared: &Shared, total: Duration) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn app_names_and_exclusions() {
+        assert_eq!(friendly_name("Spotify.exe"), "Spotify");
+        assert_eq!(friendly_name("firefox.exe"), "Firefox");
+        assert_eq!(friendly_name("msedge.exe"), "Edge");
+        assert_eq!(friendly_name("monappli.exe"), "Monappli");
+        assert!(is_excluded_app("Signal.exe", &["signal".into()]));
+        assert!(is_excluded_app("signal.exe", &[" Signal.EXE ".into()]));
+        assert!(!is_excluded_app("Spotify.exe", &["signal".into()]));
+    }
+
+    #[test]
+    fn app_tracks_registry() {
+        let dir = std::env::temp_dir().join(format!("clipo-apps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let epoch = Instant::now() - Duration::from_secs(30);
+        let reg = AppTracks::new(&dir, epoch, 10);
+        let sp = reg.get_or_create("Spotify.exe").unwrap();
+        assert!(Arc::ptr_eq(&sp, &reg.get_or_create("spotify.exe").unwrap()), "une piste par exécutable");
+        assert_eq!(sp.label, "Spotify");
+        let ff = reg.get_or_create("firefox.exe").unwrap();
+        // Spotify joue maintenant ; Firefox n'a jamais rien joué d'audible.
+        let loud: Vec<u8> = (0..4800).flat_map(|_| 8000i16.to_le_bytes()).collect();
+        sp.push(&loud, Instant::now());
+        let quiet = vec![0u8; 4800 * 2];
+        ff.push(&quiet, Instant::now());
+        // Lecture au moment du clip : seule la piste audible est gardée.
+        let reader = AudioReader { epoch_sys: SystemTime::now() - Duration::from_secs(30), tracks: reg.list() };
+        let start = SystemTime::now() - Duration::from_secs(5);
+        assert!(reader.keep_in_clip(0, start, 0));
+        assert!(!reader.keep_in_clip(1, start, 0));
+        assert!(!reader.keep_in_clip(0, SystemTime::now() + Duration::from_secs(5), 0), "son antérieur au clip");
+        // Plus de capture : Firefox (jamais audible) disparaît, Spotify reste (son encore dans le tampon).
+        reg.prune(&Default::default());
+        let left: Vec<String> = reg.list().iter().map(|t| t.label.clone()).collect();
+        assert_eq!(left, vec!["Spotify".to_string()]);
+        // Limite du nombre de pistes.
+        for k in 0..10 {
+            let _ = reg.get_or_create(&format!("a{k}.exe"));
+        }
+        assert_eq!(reg.list().len(), MAX_APP_TRACKS);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     fn pcm(frames: usize, value: i16) -> Vec<u8> {

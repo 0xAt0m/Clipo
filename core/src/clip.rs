@@ -116,6 +116,10 @@ impl ClipJob {
         let mut wavs = Vec::new();
         if let Some(audio) = &self.audio {
             for (i, t) in audio.tracks.iter().enumerate() {
+                // Une application silencieuse pendant tout le clip n'a pas de piste.
+                if !audio.keep_in_clip(i, start, self.cfg.audio_offset_ms) {
+                    continue;
+                }
                 let wav = work.join(format!("t{i}.wav"));
                 audio.write_wav(i, start, end, self.cfg.audio_offset_ms, &wav)?;
                 names.push(t.label.clone());

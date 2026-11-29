@@ -236,3 +236,15 @@ input[type=number] { width: 78px; }
 #update-bar[hidden] { display: none; }
 #update-bar .up-dot { width: 8px; height: 8px; border-radius: 50%; background: #4f9dff; box-shadow: 0 0 0 3px rgba(79,157,255,.18); }
 #update-bar .spacer { flex: 1; }
+
+/* v1.1 : pistes par application */
+.chips { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 10px; border-radius: 999px; background: #22222a; border: 1px solid #34343e; font-size: 12px; }
+.chip.on { border-color: #2f6a4f; }
+.chip.on::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #3ecf8e; }
+.chip .x { border: 0; background: #2d2d37; color: var(--muted); border-radius: 999px; padding: 2px 8px; font-size: 11px; cursor: pointer; }
+.chip .x:hover { color: var(--text); background: #3a3a46; }
+#s-apps-add { width: 170px; }
+.row > span.chips { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; max-width: 62%; padding: 4px 0; }
+.row > span > span { display: inline; }
+#s-sbname { font-weight: inherit; }

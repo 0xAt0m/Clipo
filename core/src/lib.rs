@@ -43,6 +43,17 @@ pub struct Status {
     pub soundboard: String,
     /// Détail de l'échec de connexion à la soundboard (vide si aucun).
     pub soundboard_error: String,
+    /// Applications qui ont une piste en ce moment.
+    pub apps: Vec<AppStatus>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct AppStatus {
+    pub name: String,
+    /// Exécutable, en minuscules (pour l'exclure).
+    pub exe: String,
+    /// Capture en cours.
+    pub active: bool,
 }
 
 pub struct Engine {
@@ -196,6 +207,8 @@ impl Engine {
             || old.record_voice != c.record_voice
             || old.record_mic != c.record_mic
             || old.record_soundboard != c.record_soundboard
+            || old.record_apps != c.record_apps
+            || old.app_exclude != c.app_exclude
             || old.soundboard_label != c.soundboard_label
             || old.soundboard_offset_ms != c.soundboard_offset_ms;
         if capture_changed {
@@ -331,6 +344,21 @@ impl Engine {
                 .to_string()
             },
             soundboard_error: self.watcher.apps.soundboard_error.lock().unwrap().clone(),
+            apps: self
+                .audio
+                .as_ref()
+                .map(|a| {
+                    a.app_tracks
+                        .list()
+                        .iter()
+                        .map(|t| AppStatus {
+                            name: t.label.clone(),
+                            exe: t.key.clone(),
+                            active: t.active.load(std::sync::atomic::Ordering::Relaxed),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 }

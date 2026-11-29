@@ -115,13 +115,16 @@
       <div id="s-keys"></div>
 
       <h3>Son</h3>
-      <label class="row"><span>Piste « Jeu » <small>le jeu seul ; sans jeu détecté, chaque application sauf le vocal et la soundboard</small></span><input type="checkbox" id="s-game"></label>
+      <label class="row"><span>Piste « Jeu » <small>le jeu seul ; vide tant qu'aucun jeu n'est lancé</small></span><input type="checkbox" id="s-game"></label>
       <label class="row sub"><span>Jeu <small>vide = détecté en plein écran</small></span><input type="text" id="s-gameapp" spellcheck="false" placeholder="Automatique"></label>
+      <label class="row"><span>Une piste par application <small>Spotify, Firefox… : chacune sur sa piste (hors jeu, vocal et soundboard)</small></span><input type="checkbox" id="s-apps"></label>
+      <div class="row sub" id="s-apps-now-row"><span>En ce moment</span><span id="s-apps-now" class="chips"></span></div>
+      <div class="row sub"><span>Applications exclues <small>jamais enregistrées</small></span><span class="chips"><span id="s-apps-ex" class="chips"></span><input type="text" id="s-apps-add" placeholder="Ajouter (ex. Signal.exe)" spellcheck="false"></span></div>
       <label class="row"><span>Piste « Vocal »</span><input type="checkbox" id="s-voice"></label>
       <label class="row sub"><span>Application</span><input type="text" id="s-voiceapp" spellcheck="false"></label>
       <label class="row"><span>Piste « Micro »</span><input type="checkbox" id="s-mic-on"></label>
       <label class="row sub"><span>Périphérique <small>les câbles virtuels (CABLE) ne sont jamais utilisés</small></span><select id="s-mic"></select></label>
-      <label class="row"><span>Piste « <span id="s-sbname">Soundboard</span> » <small id="s-sbstate"></small></span><input type="checkbox" id="s-sb"></label>
+      <label class="row"><span><span>Piste « <b id="s-sbname">Soundboard</b> »</span><small id="s-sbstate"></small></span><input type="checkbox" id="s-sb"></label>
       <label class="row sub"><span>Nom de la piste</span><input type="text" id="s-sblabel" spellcheck="false" maxlength="24"></label>
       <label class="row sub"><span>Application</span><input type="text" id="s-sbapp" spellcheck="false"></label>
       <label class="row sub"><span>Retard <small id="s-sboff-val"></small></span><input type="range" id="s-sboff" min="0" max="300" step="10"></label>

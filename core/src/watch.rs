@@ -26,6 +26,8 @@ pub struct Apps {
     pub soundboard_error: Mutex<String>,
     /// Processus en cours : PID → PID du parent (pour la capture application par application).
     pub parents: Mutex<HashMap<u32, u32>>,
+    /// Processus en cours : PID → nom de l'exécutable.
+    pub names: Mutex<HashMap<u32, String>>,
 }
 
 impl Apps {
@@ -185,6 +187,8 @@ fn watch_apps(shared: Arc<Apps>, stop: Arc<AtomicBool>, voice_exe: String, game_
             .values()
             .map(|p| (p.pid().as_u32(), p.parent().map(|pp| pp.as_u32()).unwrap_or(0)))
             .collect();
+        *shared.names.lock().unwrap() =
+            sys.processes().values().map(|p| (p.pid().as_u32(), p.name().to_string_lossy().into_owned())).collect();
 
         let mut pid = shared.game_pid.load(Ordering::Relaxed);
         let mut hwnd = shared.game_hwnd.load(Ordering::Relaxed);

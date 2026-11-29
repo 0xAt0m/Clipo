@@ -28,6 +28,11 @@ pub struct Config {
     pub record_game: bool,
     pub record_voice: bool,
     pub record_mic: bool,
+    /// Une piste par application qui joue du son (Spotify, Firefox…), hors jeu,
+    /// vocal, soundboard et Clipo.
+    pub record_apps: bool,
+    /// Exécutables à ne jamais enregistrer sur une piste d'application.
+    pub app_exclude: Vec<String>,
     /// Piste « Soundboard » : les sons de la soundboard seuls, reçus par un tube nommé.
     pub record_soundboard: bool,
     /// Exécutable de la soundboard.
@@ -88,6 +93,8 @@ impl Default for Config {
             record_game: true,
             record_voice: true,
             record_mic: true,
+            record_apps: true,
+            app_exclude: Vec::new(),
             record_soundboard: true,
             soundboard_app: "Echobox.exe".into(),
             soundboard_label: "Soundboard".into(),
@@ -144,6 +151,14 @@ impl Config {
         self.audio_offset_ms = self.audio_offset_ms.clamp(-1000, 1000);
         self.soundboard_offset_ms = self.soundboard_offset_ms.clamp(0, 500);
         self.soundboard_app = self.soundboard_app.trim().to_string();
+        let mut seen = std::collections::HashSet::new();
+        self.app_exclude = self
+            .app_exclude
+            .iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && seen.insert(s.to_lowercase()))
+            .take(64)
+            .collect();
         // La soundboard s'appelle désormais Echobox : l'ancien nom par défaut suit.
         if self.soundboard_app.eq_ignore_ascii_case("Soundboard.exe") {
             self.soundboard_app = "Echobox.exe".into();

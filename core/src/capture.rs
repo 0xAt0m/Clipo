@@ -1,16 +1,17 @@
 //! Capture audio. Sous Windows : WASAPI, avec capture par application
 //! (Windows 10 version 2004 ou plus récent), sans pilote virtuel.
 //!  - Vocal : uniquement l'arbre de processus de l'application vocale ;
-//!  - Jeu   : uniquement l'arbre de processus du jeu détecté ; si aucun jeu
-//!            n'est détecté, chaque application qui joue du son, capturée à part
-//!            puis mélangée, SAUF l'application vocale, la soundboard et Clipo ;
+//!  - Jeu   : uniquement l'arbre de processus du jeu détecté (rien sans jeu) ;
+//!  - Applications : une piste par application qui joue du son (Spotify, Firefox…),
+//!            SAUF le jeu, l'application vocale, la soundboard, Clipo et les
+//!            exclusions choisies par l'utilisateur ;
 //!  - Micro : périphérique d'entrée (rôle « Console », jamais un appareil CABLE) ;
 //!  - Soundboard : voir `soundboard.rs` (tube nommé, pas WASAPI).
 //! Tout est ouvert en mode partagé : aucun appareil n'est jamais pris en exclusif.
 
 #[cfg(windows)]
 use crate::audio::nap;
-use crate::audio::{Kind, Shared, Track};
+use crate::audio::{AppTracks, Kind, Shared, Track};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -46,6 +47,46 @@ pub fn choose_apps(candidates: &[u32], excluded: &HashSet<u32>, parents: &HashMa
     out
 }
 
+/// Applications à capturer chacune sur sa piste : (PID, exécutable).
+/// `sessions` : processus ayant une session audio. Les processus exclus (vocal,
+/// soundboard, Clipo, jeu, exclusions de l'utilisateur) le sont avec leurs descendants.
+pub fn plan_apps(
+    sessions: &[u32],
+    excluded: &HashSet<u32>,
+    game: u32,
+    parents: &HashMap<u32, u32>,
+    names: &HashMap<u32, String>,
+    user_exclude: &[String],
+) -> Vec<(u32, String)> {
+    let mut ex: Vec<u32> = excluded.iter().copied().collect();
+    if game != 0 {
+        ex.push(game);
+    }
+    ex.extend(
+        names
+            .iter()
+            .filter(|(_, n)| crate::audio::is_excluded_app(n, user_exclude))
+            .map(|(&pid, _)| pid),
+    );
+    let all = crate::watch::descendants(parents, &ex);
+    choose_apps(sessions, &all, parents, usize::MAX)
+        .into_iter()
+        .filter_map(|pid| names.get(&pid).map(|n| (pid, n.clone())))
+        .collect()
+}
+
+#[cfg(not(windows))]
+pub fn apps_loop(_reg: Arc<AppTracks>, shared: Arc<Shared>) {
+    while !shared.stop.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[cfg(windows)]
+pub fn apps_loop(reg: Arc<AppTracks>, shared: Arc<Shared>) {
+    win::apps(&reg, &shared);
+}
+
 #[cfg(windows)]
 pub fn capture_loop(track: Arc<Track>, shared: Arc<Shared>) {
     let _ = wasapi::initialize_mta();
@@ -65,9 +106,14 @@ pub fn capture_loop(track: Arc<Track>, shared: Arc<Shared>) {
                 // Jeu détecté : on n'enregistre que lui (la musique à côté reste hors du clip).
                 win::app(&track, &shared, 0, game, &|| shared.apps.game_pid.load(Ordering::Relaxed) == game)
             }
-            Kind::Game => win::per_app(&track, &shared),
+            Kind::Game => {
+                // Sans jeu, la piste Jeu reste vide : chaque application a sa piste.
+                track.active.store(false, Ordering::Relaxed);
+                nap(&shared, Duration::from_secs(1));
+                continue;
+            }
             Kind::Mic => win::mic(&track, &shared),
-            Kind::Soundboard => Ok(()),
+            Kind::Soundboard | Kind::App => Ok(()),
         };
         if let Err(e) = result {
             eprintln!("[clipo] capture {} : {e}", track.label);
@@ -80,7 +126,7 @@ pub fn capture_loop(track: Arc<Track>, shared: Arc<Shared>) {
 #[cfg(windows)]
 mod win {
     use super::*;
-    use crate::audio::{FRAME, GAME_SLOTS};
+    use crate::audio::FRAME;
     use std::sync::atomic::AtomicBool;
     use std::time::Instant;
     use wasapi::{AudioClient, DeviceEnumerator, Direction, SampleType, SessionState, StreamMode, WaveFormat};
@@ -199,55 +245,57 @@ mod win {
 
     struct Worker {
         keep: Arc<AtomicBool>,
+        key: String,
         slot: usize,
         thread: std::thread::JoinHandle<()>,
     }
 
-    /// Piste Jeu sans jeu détecté : chaque application qui joue du son est capturée à
-    /// part dans son emplacement, sauf le vocal, la soundboard et Clipo. Se termine dès
-    /// qu'un jeu est détecté.
-    pub fn per_app(track: &Arc<Track>, shared: &Arc<Shared>) -> Result<(), String> {
+    /// Pistes d'applications : chaque seconde, la liste des applications qui ont une
+    /// session audio est relue ; chacune est capturée dans sa piste (créée au besoin).
+    pub fn apps(reg: &Arc<AppTracks>, shared: &Arc<Shared>) {
         let mut workers: HashMap<u32, Worker> = HashMap::new();
-        let mut last_slot: HashMap<u32, usize> = HashMap::new();
-        let slots = track.slot_count().min(GAME_SLOTS);
-        while !shared.stop.load(Ordering::Relaxed) && shared.apps.game_pid.load(Ordering::Relaxed) == 0 {
-            let excluded = shared.apps.excluded();
-            let parents = shared.apps.parents.lock().unwrap().clone();
-            let wanted = choose_apps(&audio_sessions(), &excluded, &parents, slots);
+        let mut full_logged = false;
+        while !shared.stop.load(Ordering::Relaxed) {
+            let wanted = {
+                let parents = shared.apps.parents.lock().unwrap().clone();
+                let names = shared.apps.names.lock().unwrap().clone();
+                let game = shared.apps.game_pid.load(Ordering::Relaxed);
+                plan_apps(&audio_sessions(), &shared.apps.excluded(), game, &parents, &names, &shared.cfg.app_exclude)
+            };
             // Arrête les captures devenues inutiles (ou dont le fil s'est terminé).
             workers.retain(|pid, w| {
-                let alive = !w.thread.is_finished();
-                if wanted.contains(pid) && alive {
+                if wanted.iter().any(|(p, _)| p == pid) && !w.thread.is_finished() {
                     return true;
                 }
                 w.keep.store(false, Ordering::Relaxed);
                 false
             });
-            for pid in wanted {
+            for (pid, exe) in wanted {
                 if workers.contains_key(&pid) {
                     continue;
                 }
-                let used: HashSet<usize> = workers.values().map(|w| w.slot).collect();
-                // Une application garde de préférence son emplacement précédent.
-                let slot = last_slot
-                    .get(&pid)
-                    .copied()
-                    .filter(|s| !used.contains(s))
-                    .or_else(|| (0..slots).find(|s| !used.contains(s) && !last_slot.values().any(|v| v == s)))
-                    .or_else(|| (0..slots).find(|s| !used.contains(s)));
-                let Some(slot) = slot else { break };
-                last_slot.insert(pid, slot);
+                let Some(track) = reg.get_or_create(&exe) else {
+                    if !full_logged {
+                        eprintln!("[clipo] trop d'applications à la fois : « {exe} » n'a pas de piste");
+                        full_logged = true;
+                    }
+                    continue;
+                };
+                let used: HashSet<usize> = workers.values().filter(|w| w.key == track.key).map(|w| w.slot).collect();
+                let Some(slot) = (0..track.slot_count()).find(|s| !used.contains(s)) else { continue };
                 let keep = Arc::new(AtomicBool::new(true));
                 let (k, t, sh) = (keep.clone(), track.clone(), shared.clone());
                 let thread = std::thread::spawn(move || {
                     let _ = wasapi::initialize_mta();
                     if let Err(e) = app(&t, &sh, slot, pid, &|| k.load(Ordering::Relaxed)) {
-                        eprintln!("[clipo] capture Jeu (PID {pid}) : {e}");
+                        eprintln!("[clipo] capture {} (PID {pid}) : {e}", t.label);
                     }
+                    t.active.store(false, Ordering::Relaxed);
                 });
-                workers.insert(pid, Worker { keep, slot, thread });
+                workers.insert(pid, Worker { keep, key: track.key.clone(), slot, thread });
             }
-            track.active.store(true, Ordering::Relaxed);
+            let capturing: HashSet<String> = workers.values().map(|w| w.key.clone()).collect();
+            reg.prune(&capturing);
             nap(shared, Duration::from_secs(1));
         }
         for w in workers.values() {
@@ -256,7 +304,6 @@ mod win {
         for (_, w) in workers {
             let _ = w.thread.join();
         }
-        Ok(())
     }
 
     pub fn list_mics() -> Vec<String> {
@@ -296,6 +343,7 @@ pub fn capture_loop(track: Arc<Track>, shared: Arc<Shared>) {
         Kind::Voice => 550.0,
         Kind::Mic => 880.0,
         Kind::Soundboard => 1320.0,
+        Kind::App => 1760.0,
     };
     track.active.store(true, Ordering::Relaxed);
     let mut phase = 0u64;
@@ -331,6 +379,28 @@ mod tests {
         assert!(is_virtual_cable("CABLE Input (VB-Audio Virtual Cable)"));
         assert!(!is_virtual_cable("Microphone (FIFINE K669)"));
         assert!(!is_virtual_cable("Casque (Corsair HS70 Wireless)"));
+    }
+
+    #[test]
+    fn app_plan() {
+        // 1 explorer → 10 discord, 20 echobox, 30 steam → 31 jeu, 40 firefox → 41 onglet, 50 spotify, 60 messagerie
+        let parents: HashMap<u32, u32> =
+            [(1, 0), (10, 1), (20, 1), (30, 1), (31, 30), (40, 1), (41, 40), (50, 1), (60, 1)].into_iter().collect();
+        let names: HashMap<u32, String> = [
+            (1, "explorer.exe"), (10, "Discord.exe"), (20, "Echobox.exe"), (30, "steam.exe"), (31, "Game.exe"),
+            (40, "firefox.exe"), (41, "firefox.exe"), (50, "Spotify.exe"), (60, "Signal.exe"),
+        ]
+        .into_iter()
+        .map(|(p, n)| (p, n.to_string()))
+        .collect();
+        let excluded: HashSet<u32> = [10, 20].into_iter().collect();
+        let sessions = [10, 20, 30, 31, 41, 50, 60];
+        // En jeu : le jeu, Discord, Echobox et Steam (parent du jeu) n'ont pas de piste d'application.
+        let got = plan_apps(&sessions, &excluded, 31, &parents, &names, &["signal".into()]);
+        assert_eq!(got, vec![(41, "firefox.exe".into()), (50, "Spotify.exe".into())]);
+        // Sans jeu : Steam a sa piste ; Signal reste exclu.
+        let got = plan_apps(&sessions, &excluded, 0, &parents, &names, &["Signal.exe".into()]);
+        assert_eq!(got.iter().map(|g| g.0).collect::<Vec<_>>(), vec![30, 41, 50]);
     }
 
     #[test]

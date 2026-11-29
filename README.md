@@ -80,8 +80,15 @@ indiquée dans Réglages → Son → Application (`Discord.exe`).
 Clipo isole le son de l'application au premier plan en plein écran (ou fenêtré sans bordure) et
 la garde comme « jeu » tant qu'elle tourne. La musique ou le navigateur à côté ne sont pas
 enregistrés. Si la détection se trompe, indiquez le nom de l'exécutable dans Réglages → Son → Jeu.
-Tant qu'aucun jeu n'est détecté, chaque application qui joue du son est capturée à part puis
-mélangée, sauf l'application vocale, la soundboard et Clipo (8 applications au plus).
+Tant qu'aucun jeu n'est détecté, la piste Jeu reste vide.
+
+### Pistes d'applications
+
+Chaque application qui joue du son (Spotify, Firefox, Chrome…) est enregistrée sur sa propre
+piste, nommée d'après elle, sauf le jeu, l'application vocale, la soundboard, Clipo et les
+applications exclues (Réglages → Son). 6 applications au plus en même temps. Un clip ne garde
+que les pistes des applications audibles pendant le clip. La séparation se fait par processus :
+tous les onglets d'un navigateur partagent la même piste.
 
 ### Piste « Soundboard »
 
