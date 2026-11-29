@@ -180,7 +180,7 @@ async function refreshStatus() {
   if (!$('#settings').hidden) {
     const parts = [];
     if (status.encoder) parts.push(`Encodeur : ${status.encoder}`);
-    if (cfg.record_game) parts.push(status.game ? `Jeu isolé : ${status.game}` : 'Aucun jeu détecté (piste Jeu = tout le son sauf le vocal)');
+    if (cfg.record_game) parts.push(status.game ? `Jeu isolé : ${status.game}` : 'Aucun jeu détecté (piste Jeu vide)');
     if (cfg.record_voice) parts.push(`${cfg.voice_app} ${status.voice_detected ? 'détecté' : 'non détecté'}`);
     $('#s-encoder').textContent = parts.join(' · ');
   }
@@ -1501,6 +1501,8 @@ function fillSettings() {
   $('#s-toggle-clear').hidden = !cfg.toggle_hotkey;
   $('#s-mode').value = cfg.buffer_mode;
   $('#s-onlaunch').checked = cfg.buffer_on_launch !== false;
+  paintUpdateRow();
+  if (!appVersion) invoke('app_version').then(v => { appVersion = v; paintUpdateRow(); }).catch(() => {});
   $('#s-mode-hint').textContent = {
     game: "démarre au lancement d'un jeu, s'arrête 10 s après sa fermeture",
     always: 'tourne tout le temps, même sans jeu (sollicite le GPU)',
@@ -1736,19 +1738,52 @@ $('#update-later').onclick = () => {
   try { sessionStorage.setItem('clipo-update-later', pendingUpdate?.version ?? ''); } catch (e) {}
   $('#update-bar').hidden = true;
 };
-$('#update-go').onclick = async () => {
+async function installUpdate() {
   if (!pendingUpdate) return;
   if (ed) await closeEditor();
   $('#update-go').disabled = true;
   $('#update-later').hidden = true;
   $('#update-text').textContent = `Téléchargement de Clipo ${pendingUpdate.version}…`;
+  $('#update-bar').hidden = false;
+  $('#s-upd-install').disabled = true;
+  $('#s-upd-state').textContent = `téléchargement de Clipo ${pendingUpdate.version}…`;
   try {
     // Clipo se ferme, l'installateur affiche sa progression, puis Clipo redémarre.
     await invoke('install_update');
   } catch (err) {
     fail(err);
+    $('#s-upd-install').disabled = false;
+    paintUpdateRow();
     showUpdate(pendingUpdate);
   }
+}
+$('#update-go').onclick = installUpdate;
+
+// Réglages → Application → Mises à jour.
+let appVersion = '';
+function paintUpdateRow(msg) {
+  const btn = $('#s-upd-install');
+  btn.hidden = !pendingUpdate;
+  if (pendingUpdate) btn.textContent = `Installer la ${pendingUpdate.version}`;
+  $('#s-upd-state').textContent = msg
+    ?? (pendingUpdate ? `Clipo ${pendingUpdate.version} est disponible (installée : ${pendingUpdate.current})` : `version installée : ${appVersion || '…'}`);
+}
+$('#s-upd-install').onclick = e => { e.preventDefault(); installUpdate(); };
+$('#s-upd-check').onclick = async e => {
+  e.preventDefault();
+  const b = $('#s-upd-check');
+  b.disabled = true;
+  b.textContent = 'Recherche…';
+  try {
+    const r = await invoke('check_update_now');
+    appVersion = r.current;
+    if (r.update) { showUpdate(r.update); paintUpdateRow(); }
+    else { pendingUpdate = null; paintUpdateRow(`Clipo est à jour (version ${r.current})`); }
+  } catch (err) {
+    paintUpdateRow(String(err));
+  }
+  b.disabled = false;
+  b.textContent = 'Rechercher';
 };
 
 async function init() {

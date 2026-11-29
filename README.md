@@ -118,7 +118,8 @@ dans Discord. **Enregistrer une copie** crée un nouveau clip avec le montage, s
 
 Au démarrage, Clipo lit `latest.json` dans la dernière release GitHub. Si une version plus
 récente existe : notification Windows, entrée « Installer la mise à jour » dans le menu de
-l'icône, bandeau dans la fenêtre. Rien n'est installé sans clic. L'installateur est vérifié
+l'icône, bandeau dans la fenêtre. Rien n'est installé sans clic. Réglages → Application →
+Mises à jour : version installée et bouton « Rechercher » pour vérifier à la demande. L'installateur est vérifié
 (signature) avant d'être lancé, puis Clipo redémarre.
 
 Publier : monter la version (`app/tauri.conf.json`, `app/Cargo.toml`, `core/Cargo.toml`),

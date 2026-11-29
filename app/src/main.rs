@@ -45,44 +45,73 @@ fn update_info(u: &tauri_plugin_updater::Update) -> UpdateInfo {
     UpdateInfo { version: u.version.clone(), current: u.current_version.clone(), notes: u.body.clone().unwrap_or_default() }
 }
 
+/// Interroge GitHub. Une version trouvée est mémorisée (et annoncée dans le menu de
+/// l'icône et la fenêtre) ; `notify` : notification Windows en plus (démarrage).
+async fn find_update(app: &AppHandle, notify: bool) -> Result<Option<UpdateInfo>, String> {
+    // Avant de quitter pour lancer l'installateur : arrêt propre de la capture
+    // (ffmpeg doit être fermé pour que l'installateur puisse le remplacer).
+    let h = app.clone();
+    let updater = app
+        .updater_builder()
+        .on_before_exit(move || {
+            if let Ok(mut e) = h.state::<AppState>().engine.try_lock() {
+                e.stop_buffer();
+            }
+        })
+        .build()
+        .map_err(|e| e.to_string())?;
+    let found = updater.check().await.map_err(|e| e.to_string())?;
+    Ok(found.map(|u| {
+        let info = update_info(&u);
+        *app.state::<AppState>().update.lock().unwrap() = Some(u);
+        announce_update(app, &info, notify);
+        info
+    }))
+}
+
 fn check_update(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        // Avant de quitter pour lancer l'installateur : arrêt propre de la capture
-        // (ffmpeg doit être fermé pour que l'installateur puisse le remplacer).
-        let h = app.clone();
-        let updater = app
-            .updater_builder()
-            .on_before_exit(move || {
-                if let Ok(mut e) = h.state::<AppState>().engine.try_lock() {
-                    e.stop_buffer();
-                }
-            })
-            .build();
-        let update = match updater {
-            Ok(u) => u.check().await,
-            Err(e) => Err(e),
-        };
-        match update {
-            Ok(Some(u)) => {
-                let info = update_info(&u);
-                *app.state::<AppState>().update.lock().unwrap() = Some(u);
-                announce_update(&app, &info);
-            }
-            Ok(None) => {}
-            Err(e) => eprintln!("[clipo] vérification des mises à jour : {e}"),
+        if let Err(e) = find_update(&app, true).await {
+            eprintln!("[clipo] vérification des mises à jour : {e}");
         }
     });
 }
 
-/// Annonce : notification Windows, entrée dans le menu de l'icône, bandeau dans la fenêtre.
-fn announce_update(app: &AppHandle, info: &UpdateInfo) {
-    let _ = app
-        .notification()
-        .builder()
-        .title(format!("Clipo {} est disponible", info.version))
-        .body("Ouvrez Clipo (ou le menu de son icône) pour l'installer.")
-        .show();
+#[derive(serde::Serialize)]
+struct UpdateCheck {
+    /// Version installée.
+    current: String,
+    /// Version disponible, le cas échéant.
+    update: Option<UpdateInfo>,
+}
+
+/// Réglages → « Rechercher les mises à jour ».
+#[tauri::command]
+async fn check_update_now(app: AppHandle) -> Result<UpdateCheck, String> {
+    let current = app.package_info().version.to_string();
+    let update = find_update(&app, false)
+        .await
+        .map_err(|e| format!("Recherche impossible (connexion à GitHub ?) : {e}"))?;
+    Ok(UpdateCheck { current, update })
+}
+
+#[tauri::command]
+fn app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+/// Annonce : entrée dans le menu de l'icône, bandeau dans la fenêtre, et notification
+/// Windows si `notify`.
+fn announce_update(app: &AppHandle, info: &UpdateInfo, notify: bool) {
+    if notify {
+        let _ = app
+            .notification()
+            .builder()
+            .title(format!("Clipo {} est disponible", info.version))
+            .body("Ouvrez Clipo (ou le menu de son icône) pour l'installer.")
+            .show();
+    }
     if let Some(tray) = app.tray_by_id("clipo") {
         let _ = tray.set_tooltip(Some(format!("Clipo · mise à jour {} disponible", info.version)));
         if let Ok(menu) = tray_menu(app, Some(&info.version)) {
@@ -579,6 +608,8 @@ fn main() {
             toggle_buffer_now,
             get_update,
             install_update,
+            check_update_now,
+            app_version,
             extract_audio,
             copy_files,
             list_clips,
