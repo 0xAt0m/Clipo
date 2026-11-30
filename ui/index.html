@@ -145,6 +145,10 @@
           <option value="ru">Russe</option><option value="ja">Japonais</option><option value="ko">Coréen</option><option value="zh">Chinois</option>
         </select></label>
       <label class="row"><span>Créer aussi un .srt et un .ass <small>à côté de la vidéo exportée</small></span><input type="checkbox" id="s-sub-files"></label>
+      <div class="row"><span>Voix mémorisées <small>reconnues d'un clip à l'autre ; ★ à côté d'une voix dans l'éditeur pour en ajouter</small></span><button id="s-me-add" class="btn">Ajouter mon profil</button></div>
+      <div id="s-voices" class="vprofiles"></div>
+      <div class="row"><span>Style par défaut <small>pour les sous-titres des prochains clips</small></span><button id="s-sub-style-reset" class="btn">Réinitialiser</button></div>
+      <div id="s-sub-style" class="substyle"><canvas id="s-sub-preview" width="960" height="540"></canvas><div class="stwrap"></div></div>
 
       <h3>Bibliothèque</h3>
       <div class="row"><span>Autres dossiers <small>clips SteelSeries GG, OBS… pistes audio reconnues</small></span><button id="s-dir-add" class="btn">Ajouter</button></div>
