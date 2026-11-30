@@ -1,3 +1,5 @@
 target/
 app/resources/ffmpeg.exe
 app/gen/
+app/resources/whisper/
+app/resources/voices/

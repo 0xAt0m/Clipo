@@ -515,9 +515,13 @@ function tick() {
   const L = trame();
   $('#playhead').style.left = `${lane.offsetLeft + (dispOf(ed.T, false, L) / L.D) * lane.clientWidth - 1}px`;
   $('#time').textContent = `${fmt(ed.T)} / ${fmt(tot)}`;
+  drawTextLayer();
   for (const node of $('#overlays').children) {
     const o = ed.project.overlays.find(x => x.id === node.dataset.id);
     node.style.display = o && ed.T >= o.start && ed.T < o.end ? '' : 'none';
+    // Texte : le dessin est sur le canvas, le nœud ne sert qu'à le saisir.
+    const b = o?.type === 'text' && ed.bboxes?.get(o.id);
+    if (b) { node.style.width = `${b.w}px`; node.style.height = `${b.h}px`; }
   }
   ed.raf = requestAnimationFrame(tick);
 }
@@ -582,6 +586,10 @@ function doSplit() {
 
 function doDelete() {
   if (!ed.sel) { toast('Cliquez d\'abord un morceau ou un calque.'); return; }
+  if (ed.sel.type === 'subs') {
+    if (ed.project.subs) mutate(() => { delete ed.project.subs; });
+    return;
+  }
   if (ed.sel.type === 'ov') {
     mutate(() => {
       ed.project.overlays = ed.project.overlays.filter(o => o.id !== ed.sel.id);
@@ -631,7 +639,7 @@ async function addVideo() {
 }
 
 function addText() {
-  const o = { id: uid(), type: 'text', text: 'Texte', color: '#ffffff', size: 0.09, x: 0.5, y: 0.82,
+  const o = { id: uid(), type: 'text', text: 'Texte', style: { ...ClipoText.DEFAULT_STYLE }, x: 0.5, y: 0.5,
     start: ed.T, end: Math.min(ed.T + 3, Math.max(total(), ed.T + 0.5)) };
   mutate(() => { anchorOverlay(o); ed.project.overlays.push(o); ed.sel = { type: 'ov', id: o.id }; });
   const ta = $('#insp-body textarea');
@@ -728,6 +736,7 @@ function renderTimeline() {
     };
     ovs.append(b);
   }
+  renderSubsRow(L, pct);
 }
 
 function startTrim(e, id, side) {
@@ -877,9 +886,7 @@ function renderOverlays() {
     n.style.left = `${o.x * 100}%`;
     n.style.top = `${o.y * 100}%`;
     if (o.type === 'text') {
-      n.textContent = o.text;
-      n.style.color = o.color;
-      n.style.fontSize = `${o.size * 100}cqh`;
+      n.title = 'Glisser pour déplacer';
     } else {
       n.style.width = `${o.w * 100}%`;
       const img = el('img');
@@ -911,6 +918,16 @@ function renderOverlays() {
 }
 
 function renderInspector() {
+  if (ed.sel?.type === 'subs') {
+    const panel = $('#inspector');
+    $('#side').hidden = false;
+    if (panel.dataset.id === 'subs' && !panel.hidden) return;
+    panel.hidden = false;
+    panel.dataset.id = 'subs';
+    $('#insp-body').textContent = '';
+    subsInspector($('#insp-body'));
+    return;
+  }
   const o = ed.sel?.type === 'ov' && ed.project.overlays.find(x => x.id === ed.sel.id);
   const ext = ed.sel?.type === 'piece' && ed.project.pieces.find(p => p.id === ed.sel.id && p.src);
   const panel = $('#inspector');
@@ -956,15 +973,7 @@ function renderInspector() {
     return input;
   };
   if (o.type === 'text') {
-    const ta = field('Contenu', el('textarea'));
-    ta.value = o.text;
-    ta.oninput = () => edit(() => { o.text = ta.value; });
-    const size = field('Taille', el('input'));
-    size.type = 'range'; size.min = 0.03; size.max = 0.3; size.step = 0.005; size.value = o.size;
-    size.oninput = () => edit(() => { o.size = Number(size.value); });
-    const color = field('Couleur', el('input'), true);
-    color.type = 'color'; color.value = o.color;
-    color.oninput = () => edit(() => { o.color = color.value; });
+    textInspector(body, o, edit);
   } else {
     const size = field('Taille', el('input'));
     size.type = 'range'; size.min = 0.05; size.max = 1; size.step = 0.01; size.value = o.w;
@@ -1321,6 +1330,10 @@ async function openEditor(clip) {
   applyVolumes();
   seek(0);
   tick();
+  if (cfg.subtitles_auto && !ed.project.subs && !subJobs.has(clip.path)) {
+    await refreshSubModels();
+    if (subModels?.available) generateSubs();
+  }
 }
 
 // Sauve le projet et libère tous les fichiers du clip.
@@ -1409,6 +1422,7 @@ async function runExport(preset, kind) {
   try {
     const overlays = [];
     for (const o of pr.overlays) {
+      if (o.type === 'text') continue; // textes : suite d'images animées, plus bas
       const start = clamp(o.start, 0, tot), end = clamp(o.end, 0, tot);
       if (end - start < 0.05) continue;
       if (o.type === 'image') await loadImage(o.src);
@@ -1416,6 +1430,11 @@ async function runExport(preset, kind) {
       if (!dataUrl) continue;
       overlays.push({ png: await invoke('write_overlay', { dataUrl }), start, end });
     }
+    // Textes et sous-titres (animés) : une suite d'images transparentes.
+    $('#export-title').textContent = 'Préparation des textes et sous-titres…';
+    const sequence = await buildTextSequence(W, H, tot);
+    $('#export-title').textContent = kind === 'copy' ? 'Enregistrement de la copie…' : 'Préparation du fichier…';
+    $('#export-bar').style.width = '0%';
     const target = PRESETS[preset];
     const project = {
       main: ed.clip.path,
@@ -1424,11 +1443,16 @@ async function runExport(preset, kind) {
       volumes: pr.volumes.slice(),
       pieces: pr.pieces.map(p => ({ src: p.src || null, start: p.start, end: p.end, volume: p.volume ?? 1 })),
       overlays,
+      sequence,
       output: await invoke('plan_output', { kind, name: ed.clip.name }),
       target_mb: target,
     };
     const out = await invoke('export_project', { project });
     $('#exporting').hidden = true;
+    try {
+      const subs = await writeSubtitleFiles(out, W, H);
+      if (subs.length) toast('Sous-titres .srt et .ass créés à côté de la vidéo.', { action: { label: 'Afficher', run: () => invoke('reveal', { path: subs[0] }) } });
+    } catch (e) { fail(e); }
     if (kind === 'copy') {
       const name = out.split(/[\\/]/).pop();
       toast(`Copie enregistrée : ${name}`, { action: { label: 'Afficher', run: () => invoke('reveal', { path: out }) } });
@@ -1495,6 +1519,7 @@ $('#share').onclick = e => {
 
 // ───────────────────────────── Réglages ─────────────────────────────
 function fillSettings() {
+  fillSubtitleSettings();
   $('#s-buffer').value = String(cfg.buffer_seconds);
   $('#s-hotkey').textContent = prettyKey(cfg.hotkey);
   $('#s-toggle').textContent = prettyKey(cfg.toggle_hotkey);

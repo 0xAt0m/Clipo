@@ -32,7 +32,9 @@
       "icons/icon.png"
     ],
     "resources": [
-      "resources/ffmpeg.exe"
+      "resources/ffmpeg.exe",
+      "resources/whisper/*",
+      "resources/voices/*"
     ],
     "windows": {
       "nsis": {

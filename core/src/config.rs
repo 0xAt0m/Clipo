@@ -69,6 +69,18 @@ pub struct Config {
     /// Derniers choix de l'extraction audio : "mp3" ou "wav", et un fichier par piste.
     pub extract_format: String,
     pub extract_separate: bool,
+    /// Sous-titres automatiques activés par défaut à l'ouverture d'un clip.
+    pub subtitles_auto: bool,
+    /// Modèle de transcription : "turbo" (précis) ou "small" (rapide).
+    pub subtitle_model: String,
+    /// Langue parlée : "auto" ou code ("fr", "en"…).
+    pub subtitle_lang: String,
+    /// Créer aussi un .srt et un .ass à côté de la vidéo exportée.
+    pub subtitle_files: bool,
+    /// Style par défaut des sous-titres (mêmes options que les textes).
+    pub subtitle_style: serde_json::Value,
+    /// Styles de texte enregistrés par l'utilisateur ({ name, style }).
+    pub text_presets: Vec<serde_json::Value>,
 }
 
 impl Default for Config {
@@ -112,6 +124,12 @@ impl Default for Config {
             extra_dirs: Vec::new(),
             extract_format: "mp3".into(),
             extract_separate: false,
+            subtitles_auto: false,
+            subtitle_model: "turbo".into(),
+            subtitle_lang: "fr".into(),
+            subtitle_files: false,
+            subtitle_style: serde_json::Value::Null,
+            text_presets: Vec::new(),
         }
     }
 }
@@ -185,6 +203,12 @@ impl Config {
             self.toggle_hotkey.clear();
         }
         self.editor_keys.retain(|k, v| !k.is_empty() && v.len() < 40);
+        if crate::subtitles::model(&self.subtitle_model).is_none() {
+            self.subtitle_model = "turbo".into();
+        }
+        let lang = self.subtitle_lang.trim().to_lowercase();
+        self.subtitle_lang = if lang.is_empty() || lang.len() > 5 { "auto".into() } else { lang };
+        self.text_presets.truncate(100);
         self
     }
 }

@@ -37,6 +37,7 @@ fn main() {
             export::Piece { src: None, start: 6.0, end: 9.0, volume: 1.0 },
         ],
         overlays: std::env::args().nth(2).map(|png| vec![export::Overlay { png, start: 1.0, end: 4.0 }]).unwrap_or_default(),
+        sequence: None,
         output: out.join("export.mp4").to_string_lossy().into_owned(),
         target_mb: None,
     };

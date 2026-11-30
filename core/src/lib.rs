@@ -9,6 +9,7 @@ pub mod ffmpeg;
 pub mod recorder;
 pub mod sound;
 pub mod soundboard;
+pub mod subtitles;
 pub mod watch;
 
 use audio::AudioEngine;
