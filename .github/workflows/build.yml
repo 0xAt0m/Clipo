@@ -140,7 +140,10 @@ jobs:
         shell: pwsh
         run: |
           $setup = (Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1).FullName
-          Start-Process $setup -ArgumentList '/S' -Wait
+          $p0 = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+          Write-Host "Installation : code $($p0.ExitCode)"
+          $p1 = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+          Write-Host "Réinstallation sans ffmpeg ouvert : code $($p1.ExitCode)"
           $ffpath = "$env:LOCALAPPDATA\Clipo\resources\ffmpeg.exe"
           if (-not (Test-Path $ffpath)) { throw "Installation : $ffpath absent" }
           $ff = Start-Process $ffpath -ArgumentList '-hide_banner -loglevel error -re -f lavfi -i anullsrc -f null -' -PassThru -WindowStyle Hidden
@@ -148,10 +151,11 @@ jobs:
           if ($ff.HasExited) { throw "ffmpeg de test arrêté trop tôt" }
           $p = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
           Start-Sleep 1
-          if (-not $ff.HasExited) { $ff.Kill(); throw "La mise à jour n'a pas fermé ffmpeg" }
-          if ($p.ExitCode -ne 0) { throw "Mise à jour : code $($p.ExitCode)" }
+          Write-Host "Mise à jour avec ffmpeg ouvert : code $($p.ExitCode), ffmpeg fermé : $($ff.HasExited)"
+          if (-not $ff.HasExited) { $ff.Kill(); Write-Host "::error::La mise à jour n'a pas fermé ffmpeg"; exit 1 }
+          if ($p.ExitCode -ne $p1.ExitCode) { Write-Host "::error::Mise à jour : code $($p.ExitCode) (sans ffmpeg : $($p1.ExitCode))"; exit 1 }
           $want = (Get-FileHash app/resources/ffmpeg.exe).Hash
-          if ((Get-FileHash $ffpath).Hash -ne $want) { throw "ffmpeg.exe n'a pas été remplacé" }
+          if ((Get-FileHash $ffpath).Hash -ne $want) { Write-Host "::error::ffmpeg.exe n'a pas été remplacé"; exit 1 }
           Write-Host "Mise à jour avec ffmpeg ouvert : OK"
           Start-Process "$env:LOCALAPPDATA\Clipo\uninstall.exe" -ArgumentList '/S' -Wait
 
