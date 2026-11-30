@@ -494,6 +494,50 @@ function retime(gp, text) {
   });
 }
 
+// « Cette voix est la même que… » : la voix `from` rejoint `to` et disparaît de la liste.
+function mergeVoice(from, to) {
+  const S = ed.project.subs;
+  for (const g of S.groups) {
+    let k = g.spk || 0;
+    if (k === from) k = to;
+    if (k > from) k -= 1;
+    g.spk = k;
+    for (const w of g.words) if ('spk' in w) w.spk = k;
+  }
+  S.tracks.splice(from, 1);
+  regroup(S.maxWords || 4);
+}
+
+// Ligne ajoutée à la main à la tête de lecture (passage que Whisper n'a pas entendu).
+function addSubLine(spk) {
+  const S = ed.project.subs;
+  const loc = locate(ed.T);
+  if (loc.p.src) return null;
+  const t = loc.local;
+  const gp = { id: uid(), spk, start: t, end: t + 1.5, manual: true, words: [{ text: '…', start: t, end: t + 1.5, p: 1, spk }] };
+  S.groups.push(gp);
+  S.groups.sort((a, b) => a.start - b.start);
+  return gp;
+}
+
+// Texte d'une ligne ajoutée à la main : ~0,38 s par mot, sans empiéter sur la ligne suivante de la même voix.
+function retimeManual(gp, text) {
+  const parts = text.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return null;
+  const S = ed.project.subs;
+  const next = S.groups.filter(g => g !== gp && (g.spk || 0) === (gp.spk || 0) && g.start > gp.start + 0.05).map(g => g.start);
+  const limit = next.length ? Math.min(...next) - 0.02 : Infinity;
+  const t0 = gp.start, t1 = Math.max(t0 + 0.4, Math.min(t0 + Math.max(1, parts.length * 0.38), limit));
+  gp.end = t1;
+  const tot = parts.reduce((a, p) => a + p.length + 1, 0);
+  let acc = 0;
+  return parts.map(p => {
+    const st = t0 + ((t1 - t0) * acc) / tot;
+    acc += p.length + 1;
+    return { text: p, start: st, end: t0 + ((t1 - t0) * acc) / tot, p: 1, spk: gp.spk };
+  });
+}
+
 function regroup(maxWords) {
   const S = ed.project.subs;
   const words = S.groups.flatMap(g => g.words.map(w => ({ ...w, spk: g.spk || 0 }))).sort((a, b) => a.start - b.start);
@@ -574,7 +618,7 @@ function subsInspector(body) {
   // Voix : une couleur par piste.
   if (S.tracks?.length) {
     const v = el('div', 'voices');
-    S.tracks.forEach(t => {
+    S.tracks.forEach((t, i) => {
       const r = el('div', 'voice');
       const cb = el('input'); cb.type = 'checkbox'; cb.checked = !t.off; cb.title = 'Afficher cette voix';
       cb.onchange = () => edit(() => { t.off = !cb.checked; }, true);
@@ -583,7 +627,20 @@ function subsInspector(body) {
       const c = el('input'); c.type = 'color'; c.value = t.color; c.title = 'Couleur du mot prononcé';
       c.oninput = () => edit(() => { t.color = c.value; });
       c.onchange = () => { pushed = false; };
-      r.append(cb, nm, c);
+      const mg = el('select', 'merge');
+      mg.title = 'Cette voix est en fait celle de…';
+      mg.append(new Option('≡', ''));
+      S.tracks.forEach((o, j) => { if (j !== i) mg.append(new Option(`= ${o.name}`, j)); });
+      mg.disabled = S.tracks.length < 2;
+      mg.onchange = () => {
+        if (mg.value === '') return;
+        const to = Number(mg.value);
+        edit(() => mergeVoice(i, to), true);
+        toast(`« ${t.name} » fusionnée avec « ${S.tracks[to > i ? to - 1 : to].name} ».`);
+        $('#inspector').dataset.id = '';
+        renderInspector();
+      };
+      r.append(cb, nm, c, mg);
       v.append(r);
     });
     body.append(v);
@@ -613,13 +670,29 @@ function subsInspector(body) {
       tb.title = 'Aller à cette ligne';
       tb.style.setProperty('--c', S.tracks?.[gp.spk || 0]?.color || '#888');
       tb.onclick = () => { const t = srcToMontage(gp.start); if (t != null) seek(t + 0.01); else toast('Cette ligne tombe dans une partie retirée.'); };
+      const multi = (S.tracks?.length || 0) > 1;
+      const sp = el('select', 'spk');
+      if (multi) {
+        sp.title = 'Voix de cette ligne';
+        S.tracks.forEach((t, j) => sp.append(new Option(t.name, j)));
+        sp.value = gp.spk || 0;
+        sp.onchange = () => {
+          edit(() => {
+            gp.spk = Number(sp.value);
+            for (const w of gp.words) if ('spk' in w) w.spk = gp.spk;
+            if (gp.manual) gp.words = retimeManual(gp, gp.words.map(w => w.text).join(' ')) || gp.words;
+          }, true);
+          tb.style.setProperty('--c', S.tracks[gp.spk]?.color || '#888');
+        };
+      }
       const inp = el('input');
       inp.type = 'text';
       inp.value = gp.words.map(w => w.text).join(' ');
+      inp.dataset.id = gp.id;
       const doubt = gp.words.filter(w => w.p != null && w.p < 0.45).map(w => w.text);
       if (doubt.length) { inp.classList.add('doubt'); inp.title = `Mots incertains : ${doubt.join(', ')}`; }
       inp.onchange = () => {
-        const words = retime(gp, inp.value);
+        const words = gp.manual ? retimeManual(gp, inp.value) : retime(gp, inp.value);
         edit(() => {
           if (!words) S.groups = S.groups.filter(g => g !== gp);
           else gp.words = words;
@@ -631,11 +704,25 @@ function subsInspector(body) {
       const x = el('button', 'ico', '✕');
       x.title = 'Supprimer la ligne';
       x.onclick = () => { edit(() => { S.groups = S.groups.filter(g => g !== gp); }, true); fillLines(); };
-      r.append(tb, inp, x);
+      if (multi) { r.classList.add('multi'); r.append(tb, sp, inp, x); }
+      else r.append(tb, inp, x);
       list.append(r);
     }
   };
   fillLines();
+  let lastSpk = 0;
+  const add = el('button', 'btn small', '+ Ajouter une ligne ici');
+  add.title = 'Ajoute une ligne à la tête de lecture, pour un passage non transcrit';
+  add.onclick = () => {
+    let gp = null;
+    edit(() => { gp = addSubLine(Math.min(lastSpk, (S.tracks?.length || 1) - 1)); }, true);
+    if (!gp) { toast('Placez la tête de lecture sur le clip principal.'); return; }
+    fillLines();
+    const inp = list.querySelector(`input[data-id="${gp.id}"]`);
+    if (inp) { inp.scrollIntoView({ block: 'nearest' }); inp.focus(); inp.select(); }
+  };
+  list.addEventListener('change', e => { if (e.target.classList?.contains('spk')) lastSpk = Number(e.target.value); });
+  lines.append(add);
 
   const stbox = el('div', 'stwrap');
   body.append(stbox);
