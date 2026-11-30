@@ -79,6 +79,8 @@ pub struct Config {
     pub subtitle_files: bool,
     /// Style par défaut des sous-titres (mêmes options que les textes).
     pub subtitle_style: serde_json::Value,
+    /// Position ({ x, y }) et mots par groupe des sous-titres des prochains clips.
+    pub subtitle_layout: serde_json::Value,
     /// Styles de texte enregistrés par l'utilisateur ({ name, style }).
     pub text_presets: Vec<serde_json::Value>,
     /// Voix mémorisées ({ id, name, color, me, emb, n }) : toi (piste Micro) et tes amis,
@@ -132,6 +134,7 @@ impl Default for Config {
             subtitle_lang: "fr".into(),
             subtitle_files: false,
             subtitle_style: serde_json::Value::Null,
+            subtitle_layout: serde_json::Value::Null,
             text_presets: Vec::new(),
             voice_profiles: Vec::new(),
         }

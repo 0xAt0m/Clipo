@@ -241,7 +241,11 @@ function styleEditor(body, get, apply, opts = {}) {
   ps.onchange = () => {
     const v = ps.value;
     const p = v[0] === 'b' ? BUILTIN_PRESETS[+v.slice(1)] : (cfg.text_presets || [])[+v.slice(1)];
-    if (p) { apply({ ...p.style }, true); opts.rebuild?.(); }
+    if (p) {
+      apply({ ...p.style }, true);
+      if (p.layout && opts.applyLayout) opts.applyLayout(p.layout);
+      opts.rebuild?.();
+    }
   };
   const save = el('button', 'btn small', 'Enregistrer');
   save.title = 'Enregistrer ce style comme préréglage';
@@ -256,8 +260,9 @@ function styleEditor(body, get, apply, opts = {}) {
       if (ok && n) {
         const { x, y, ...style } = get();
         const list = (cfg.text_presets || []).filter(p => p.name !== n);
-        await setConfig({ text_presets: [...list, { name: n, style }] });
-        toast(`Style « ${n} » enregistré.`);
+        const layout = opts.layout?.();
+        await setConfig({ text_presets: [...list, layout ? { name: n, style, layout } : { name: n, style }] });
+        toast(layout ? `Style « ${n} » enregistré (avec la position et les mots par groupe).` : `Style « ${n} » enregistré.`);
       }
       pre.replaceChildren(ps, save, del);
       fillPresets();
@@ -439,6 +444,17 @@ function subtitleTracks(clip) {
   return out.map((t, i) => ({ ...t, color: SPEAKER_COLORS[i % SPEAKER_COLORS.length], off: false }));
 }
 
+// Position (x, y : centre du sous-titre, fraction de l'image) et mots par groupe par défaut.
+function subLayout() {
+  const l = cfg.subtitle_layout && typeof cfg.subtitle_layout === 'object' ? cfg.subtitle_layout : {};
+  return {
+    x: Number.isFinite(l.x) ? l.x : 0.5,
+    y: Number.isFinite(l.y) ? l.y : 0.8,
+    maxWords: Number.isFinite(l.maxWords) ? l.maxWords : 4,
+  };
+}
+const POSITIONS = [['top', 'Haut', 0.15], ['middle', 'Milieu', 0.5], ['bottom', 'Bas', 0.8]];
+
 // ── Voix mémorisées (Réglages → Sous-titres) : toi et tes amis.
 const voiceProfiles = () => (Array.isArray(cfg.voice_profiles) ? cfg.voice_profiles : []);
 const profileById = id => (id ? voiceProfiles().find(p => p.id === id) : null);
@@ -471,7 +487,7 @@ function voiceRanges(S, spk) {
 }
 
 // Bouton ★ d'une voix : crée ou complète le profil (nom, couleur, empreinte vocale).
-async function rememberVoice(S, i, nameInput) {
+async function rememberVoice(S, i, nameInput, quietToast) {
   const t = S.tracks[i];
   const list = voiceProfiles().map(p => ({ ...p }));
   if (t.me || /micro|^mic/i.test(t.key)) {
@@ -491,7 +507,7 @@ async function rememberVoice(S, i, nameInput) {
   }
   const ranges = voiceRanges(S, i);
   if (!ranges.length) { toast('Cette voix ne parle pas assez dans ce clip.', { error: true }); return false; }
-  toast('Analyse de la voix…');
+  if (!quietToast) toast('Analyse de la voix…');
   let emb;
   try {
     emb = await invoke('voice_embedding', { clip: ed.clip.path, audioIndex: t.audio_index, ranges });
@@ -583,9 +599,10 @@ async function generateSubs() {
   });
   subJobs.delete(clip.path);
   words.sort((a, b) => a.start - b.start);
-  const maxWords = prev?.maxWords || 4;
+  const lay = subLayout();
+  const maxWords = prev?.maxWords || lay.maxWords;
   const subs = {
-    enabled: true, x: prev?.x ?? 0.5, y: prev?.y ?? 0.8, maxWords, language, model: cfg.subtitle_model,
+    enabled: true, x: prev?.x ?? lay.x, y: prev?.y ?? lay.y, maxWords, language, model: cfg.subtitle_model,
     style: prev?.style || (cfg.subtitle_style && typeof cfg.subtitle_style === 'object' ? cfg.subtitle_style : { ...BUILTIN_PRESETS[2].style }),
     // Noms, couleurs et choix d'une génération précédente conservés.
     tracks: found.map(t => {
@@ -730,6 +747,49 @@ function retimeLine(gp, a, b) {
   gp.end = b;
 }
 let paintTiming = null;
+
+// Placement de la sélection (calque texte ou image), sinon des sous-titres.
+function placeSelection(kind) {
+  if (!ed) return;
+  const o = ed.sel?.type === 'ov' && ed.project.overlays.find(x => x.id === ed.sel.id);
+  const S = ed.project.subs;
+  const target = o || S;
+  if (!target) { toast('Rien à placer : génère des sous-titres ou sélectionne un texte.'); return; }
+  const step = 0.02;
+  const cl = v => Math.min(0.98, Math.max(0.02, Math.round(v * 1000) / 1000));
+  mutate(() => {
+    if (kind === 'centerH') target.x = 0.5;
+    else if (kind === 'center') { target.x = 0.5; target.y = 0.5; }
+    else if (kind === 'top') { target.x = 0.5; target.y = 0.15; }
+    else if (kind === 'middle') { target.x = 0.5; target.y = 0.5; }
+    else if (kind === 'bottom') { target.x = 0.5; target.y = 0.8; }
+    else if (kind === 'up') target.y = cl((target.y ?? 0.5) - step);
+    else if (kind === 'down') target.y = cl((target.y ?? 0.5) + step);
+    else if (kind === 'left') target.x = cl((target.x ?? 0.5) - step);
+    else if (kind === 'right') target.x = cl((target.x ?? 0.5) + step);
+  });
+}
+
+// « C'est Lucas » : la voix prend un profil déjà mémorisé (nom, couleur), et son
+// empreinte est complétée avec ce clip pour mieux le reconnaître la prochaine fois.
+async function assignProfile(S, i, pid, edit) {
+  const p = profileById(pid);
+  const t = S.tracks[i];
+  if (!p || !t) return;
+  const other = S.tracks.findIndex((x, j) => j !== i && x.profile === pid);
+  if (other >= 0) {
+    // Ce profil a déjà une voix dans le clip : les deux voix n'en font qu'une.
+    edit(() => mergeVoice(i, other), true);
+    toast(`Voix fusionnée avec « ${p.name} ».`);
+    return;
+  }
+  edit(() => { Object.assign(t, { profile: p.id, name: p.name, color: p.color, key: p.me ? t.key : `profil:${p.id}` }); }, true);
+  if (!p.me && !(t.me || /micro|^mic/i.test(t.key)) && t.audio_index != null) {
+    const ok = await rememberVoice(S, i, null, true);
+    if (ok) return;
+  }
+  toast(`Cette voix est maintenant « ${p.name} ».`);
+}
 
 // « Cette voix est la même que… » : la voix `from` rejoint `to` et disparaît de la liste.
 function mergeVoice(from, to) {
@@ -877,10 +937,26 @@ function subsInspector(body) {
       const mg = el('select', 'merge');
       mg.title = 'Cette voix est en fait celle de…';
       mg.append(new Option('≡', ''));
-      S.tracks.forEach((o, j) => { if (j !== i) mg.append(new Option(`= ${o.name}`, j)); });
-      mg.disabled = S.tracks.length < 2;
-      mg.onchange = () => {
+      if (S.tracks.length > 1) {
+        const g1 = el('optgroup'); g1.label = 'Même voix que (fusionner)';
+        S.tracks.forEach((o, j) => { if (j !== i) g1.append(new Option(`= ${o.name}`, j)); });
+        mg.append(g1);
+      }
+      const profs = voiceProfiles().filter(p => p.id !== t.profile);
+      if (profs.length) {
+        const g2 = el('optgroup'); g2.label = 'C\'est (voix mémorisée)';
+        profs.forEach(p => g2.append(new Option(`→ ${p.name}`, `p:${p.id}`)));
+        mg.append(g2);
+      }
+      mg.disabled = mg.options.length < 2;
+      mg.onchange = async () => {
         if (mg.value === '') return;
+        if (mg.value.startsWith('p:')) {
+          await assignProfile(S, i, mg.value.slice(2), edit);
+          $('#inspector').dataset.id = '';
+          renderInspector();
+          return;
+        }
         const to = Number(mg.value);
         edit(() => mergeVoice(i, to), true);
         toast(`« ${t.name} » fusionnée avec « ${S.tracks[to > i ? to - 1 : to].name} ».`);
@@ -900,6 +976,18 @@ function subsInspector(body) {
   rw.onchange = () => { edit(() => regroup(Number(rw.value)), true); fillLines(); };
   fw.append(lw, rw);
   body.append(fw);
+
+  // Position : boutons (et raccourcis Ctrl+E, Ctrl+Maj+E, Ctrl+flèches).
+  const pos = el('div', 'subpos');
+  pos.append(el('span', null, 'Position'));
+  for (const [id, label] of [['top', 'Haut'], ['middle', 'Milieu'], ['bottom', 'Bas'], ['centerH', 'Centrer']]) {
+    const b = el('button', 'btn small', label);
+    b.type = 'button';
+    b.title = { top: 'En haut de l\'image', middle: 'Au centre de l\'image (Ctrl+Maj+E)', bottom: 'En bas de l\'image', centerH: 'Centrer horizontalement (Ctrl+E)' }[id];
+    b.onclick = () => placeSelection(id);
+    pos.append(b);
+  }
+  body.append(pos);
 
   // Lignes : correction du texte avant l'incrustation.
   const lines = el('details', 'stsec');
@@ -1017,14 +1105,32 @@ function subsInspector(body) {
     styleEditor(stbox, () => ({ ...T.SUB_STYLE, ...(S.style || {}) }), (patch, final) => {
       if (patch) edit(() => { S.style = { ...T.SUB_STYLE, ...(S.style || {}), ...patch }; }, final);
       else pushed = false;
-    }, { subtitles: true, rebuild: build });
+    }, {
+      subtitles: true, rebuild: build,
+      layout: () => ({ x: S.x ?? 0.5, y: S.y ?? 0.8, maxWords: S.maxWords || 4 }),
+      applyLayout: l => {
+        edit(() => {
+          if (Number.isFinite(l.x)) S.x = l.x;
+          if (Number.isFinite(l.y)) S.y = l.y;
+          if (l.maxWords && l.maxWords !== (S.maxWords || 4)) regroup(l.maxWords);
+        }, true);
+        rw.value = S.maxWords || 4; lw.textContent = `Mots par groupe : ${rw.value}`;
+        fillLines();
+      },
+    });
   };
   build();
 
   const acts = el('div', 'subacts');
-  const def = el('button', 'btn small', 'Style par défaut');
-  def.title = 'Utiliser ce style pour les sous-titres des prochains clips';
-  def.onclick = async () => { await setConfig({ subtitle_style: { ...T.SUB_STYLE, ...(S.style || {}) } }); toast('Style par défaut des sous-titres enregistré.'); };
+  const def = el('button', 'btn small', 'Par défaut');
+  def.title = 'Utiliser ce style, cette position et ce nombre de mots pour les sous-titres des prochains clips';
+  def.onclick = async () => {
+    await setConfig({
+      subtitle_style: { ...T.SUB_STYLE, ...(S.style || {}) },
+      subtitle_layout: { x: S.x ?? 0.5, y: S.y ?? 0.8, maxWords: S.maxWords || 4 },
+    });
+    toast('Style, position et mots par groupe enregistrés par défaut pour les prochains clips.');
+  };
   const re = el('button', 'btn small', 'Régénérer');
   re.title = 'Refaire la transcription (les corrections seront perdues)';
   re.onclick = generateSubs;
@@ -1219,20 +1325,47 @@ function paintSubPreview() {
   g.fillRect(0, 0, W, H);
   const words = ['Exemple', 'de', 'sous-titre'].map((text, i) => ({ text, start: i * 0.4, end: i * 0.4 + 0.4, p: 1 }));
   const me = myProfile();
-  const sub = { x: 0.5, y: 0.8, style: defaultSubStyle(), speakers: [{ name: me?.name || 'Toi', color: me?.color || null }], groups: [{ spk: 0, start: 0, end: 1.2, words }] };
+  const lay = subLayout();
+  const sub = { x: lay.x, y: lay.y, style: defaultSubStyle(), speakers: [{ name: me?.name || 'Toi', color: me?.color || null }], groups: [{ spk: 0, start: 0, end: 1.2, words }] };
   T.drawSubtitles(g, W, H, sub, 0.5);
 }
 function fillDefaultSubStyle() {
   const wrap = $('#s-sub-style .stwrap');
   wrap.textContent = '';
   let timer = 0;
+  const saveLayout = l => {
+    cfg.subtitle_layout = { ...subLayout(), ...l };
+    setConfig({ subtitle_layout: cfg.subtitle_layout });
+    paintSubPreview();
+  };
+  // Position et mots par groupe.
+  const lay = subLayout();
+  const prow = el('label', 'field inline');
+  const psel = el('select');
+  for (const [id, label, y] of POSITIONS) psel.append(new Option(label, id));
+  const near = POSITIONS.find(q => Math.abs(q[2] - lay.y) < 0.03 && Math.abs(lay.x - 0.5) < 0.02);
+  if (!near) psel.append(new Option(`Personnalisée (${Math.round(lay.x * 100)} %, ${Math.round(lay.y * 100)} %)`, 'custom'));
+  psel.value = near ? near[0] : 'custom';
+  psel.onchange = () => { const q = POSITIONS.find(x => x[0] === psel.value); if (q) saveLayout({ x: 0.5, y: q[2] }); };
+  prow.append(el('span', null, 'Position'), psel);
+  const wrow = el('label', 'field');
+  const wl = el('span', null, `Mots par groupe : ${lay.maxWords}`);
+  const wr = el('input'); wr.type = 'range'; wr.min = 2; wr.max = 5; wr.step = 1; wr.value = lay.maxWords;
+  wr.oninput = () => { wl.textContent = `Mots par groupe : ${wr.value}`; };
+  wr.onchange = () => saveLayout({ maxWords: Number(wr.value) });
+  wrow.append(wl, wr);
+  wrap.append(prow, wrow, el('p', 'note', 'Astuce : dans l\'éditeur, place et règle les sous-titres d\'un clip puis clique sur « Par défaut », ou enregistre-les comme style (la position est gardée) et choisis-le ici.'));
   styleEditor(wrap, defaultSubStyle, (patch, final) => {
     if (!patch) return;
     cfg.subtitle_style = { ...defaultSubStyle(), ...patch };
     paintSubPreview();
     clearTimeout(timer);
     timer = setTimeout(() => setConfig({ subtitle_style: cfg.subtitle_style }), final ? 0 : 400);
-  }, { subtitles: true, rebuild: fillDefaultSubStyle });
+  }, {
+    subtitles: true, rebuild: fillDefaultSubStyle,
+    layout: () => subLayout(),
+    applyLayout: l => saveLayout({ x: l.x, y: l.y, maxWords: l.maxWords }),
+  });
   paintSubPreview();
 }
 function bindSubtitleSettings() {
@@ -1249,7 +1382,7 @@ function bindSubtitleSettings() {
     paintSubPreview();
   };
   $('#s-sub-style-reset').onclick = async () => {
-    await setConfig({ subtitle_style: { ...T.SUB_STYLE, ...BUILTIN_PRESETS[2].style } });
+    await setConfig({ subtitle_style: { ...T.SUB_STYLE, ...BUILTIN_PRESETS[2].style }, subtitle_layout: null });
     fillDefaultSubStyle();
   };
   bindSubsHit();

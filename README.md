@@ -119,7 +119,9 @@ Bouton **Sous-titres** de l'éditeur (ou Réglages → Sous-titres → « Géné
 - **Correction** : chaque ligne se corrige dans le panneau (les mots incertains sont signalés) et peut changer de voix ; « + Ajouter une ligne ici » ajoute un passage non transcrit à la tête de lecture ; une voix se renomme, change de couleur, se masque, ou se fusionne avec une autre (menu ≡, quand un ami est compté deux fois).
 - **Voix mémorisées** : ☆ à côté d'une voix (après lui avoir donné un prénom) garde son empreinte vocale, localement ; dans les clips suivants, elle est reconnue et prend son prénom et sa couleur. Ton profil fixe le nom et la couleur de la piste Micro. Liste dans Réglages → Sous-titres.
 - **Durée** : glisser une ligne sur la bande « Sous-titres » la déplace, tirer ses bords change sa durée ; réglage fin (Début, Fin) dans le panneau, qui reste ouvert et suit la lecture (touche U).
-- **Style par défaut** : Réglages → Sous-titres, avec aperçu.
+- **Placement** : boutons Haut, Milieu, Bas et Centrer ; Ctrl+E centre horizontalement, Ctrl+Maj+E place au milieu, Ctrl+flèches déplacent de 2 % (aussi pour un texte sélectionné).
+- **Style par défaut** : style, position et mots par groupe (« Par défaut » dans le panneau, ou Réglages → Sous-titres avec aperçu) ; un style enregistré depuis les sous-titres garde sa position.
+- **Voix → ami mémorisé** : menu ≡ d'une voix, « → prénom ».
 - **Export** : sous-titres incrustés ; en option (Réglages), un `.srt` et un `.ass` à côté de la vidéo.
 
 ### Textes

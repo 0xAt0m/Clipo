@@ -330,3 +330,8 @@ input[type=number] { width: 78px; }
 .vprofile small { color: var(--muted); font-size: 11px; white-space: nowrap; }
 .substyle { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
 .substyle canvas { width: 100%; aspect-ratio: 16 / 9; border-radius: 8px; background: #222; }
+
+/* Sous-titres : position */
+.subpos { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin: 4px 0 8px; }
+.subpos > span { font-size: 12px; color: var(--muted); margin-right: 4px; }
+.voice select.merge optgroup { font-style: normal; }
