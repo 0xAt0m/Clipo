@@ -2,9 +2,11 @@
 ; dossier de Clipo (Clipo.exe, ffmpeg.exe de la capture ou d'un export, whisper-cli,
 ; reconnaissance des voix). Sinon Windows refuse d'écrire resources\ffmpeg.exe
 ; (« Erreur lors de l'ouverture du fichier en écriture »).
+; L'installateur est un programme 32 bits : son PowerShell ne voit pas le chemin des
+; processus 64 bits avec Get-Process, d'où Win32_Process (ExecutablePath).
 !macro CLIPO_KILL_PROCESSES
-  DetailPrint "Fermeture de Clipo et de ses outils…"
-  nsExec::Exec `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$d = '$INSTDIR\'; Get-Process | Where-Object { $$_.Path -and $$_.Path.StartsWith($$d, [StringComparison]::OrdinalIgnoreCase) -and $$_.Name -notlike 'uninstall*' } | ForEach-Object { Add-Content -Path (Join-Path $$env:TEMP 'clipo-maj.log') -Value ('fermé : ' + $$_.Path); Stop-Process -Id $$_.Id -Force -ErrorAction SilentlyContinue }; Add-Content -Path (Join-Path $$env:TEMP 'clipo-maj.log') -Value ('dossier : ' + $$d)"`
+  DetailPrint "Fermeture de Clipo et de ses outils..."
+  nsExec::Exec `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$d = '$INSTDIR\'; $$log = Join-Path $$env:TEMP 'clipo-maj.log'; Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith($$d, [StringComparison]::OrdinalIgnoreCase) -and $$_.Name -notlike 'uninstall*' } | ForEach-Object { Add-Content -Path $$log -Value ('ferme : ' + $$_.ExecutablePath); Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
   Pop $0
   Sleep 800
 !macroend
