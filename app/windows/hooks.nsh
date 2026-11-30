@@ -15,6 +15,16 @@
   !insertmacro CLIPO_KILL_PROCESSES
 !macroend
 
+; Mise à jour lancée depuis Clipo (/UPDATE) : Clipo redémarre tout seul, fenêtre ouverte,
+; même si le redémarrage prévu par l'installateur (/R, en fin d'installation) n'a pas lieu.
+; S'il a lieu aussi, l'instance unique de Clipo ramène simplement la fenêtre.
+!macro NSIS_HOOK_POSTINSTALL
+  ${If} $UpdateMode = 1
+    DetailPrint "Redémarrage de Clipo..."
+    nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREUNINSTALL
   !insertmacro CLIPO_KILL_PROCESSES
 !macroend
