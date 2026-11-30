@@ -57,7 +57,9 @@ async fn find_update(app: &AppHandle, notify: bool) -> Result<Option<UpdateInfo>
     let updater = app
         .updater_builder()
         .on_before_exit(move || {
-            if let Ok(mut e) = h.state::<AppState>().engine.try_lock() {
+            // lock() et non try_lock() : si le verrou était pris à cet instant,
+            // la capture restait ouverte et bloquait l'installateur.
+            if let Ok(mut e) = h.state::<AppState>().engine.lock() {
                 e.stop_buffer();
             }
         })
