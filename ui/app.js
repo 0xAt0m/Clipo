@@ -71,6 +71,12 @@ const EDITOR_ACTIONS = [
   ['frameBack', 'Image précédente', 'Shift+ArrowLeft'],
   ['frameFwd', 'Image suivante', 'Shift+ArrowRight'],
   ['subs', 'Ouvrir / fermer les sous-titres', 'U'],
+  ['posCenterH', 'Centrer horizontalement (sous-titres ou texte choisi)', 'Ctrl+E'],
+  ['posCenter', 'Centrer au milieu de l\'image', 'Ctrl+Shift+E'],
+  ['posUp', 'Monter de 2 %', 'Ctrl+ArrowUp'],
+  ['posDown', 'Descendre de 2 %', 'Ctrl+ArrowDown'],
+  ['posLeft', 'Décaler à gauche de 2 %', 'Ctrl+ArrowLeft'],
+  ['posRight', 'Décaler à droite de 2 %', 'Ctrl+ArrowRight'],
   ['deleteClip', 'Supprimer le clip', ''],
   ['extract', 'Extraire l\'audio', ''],
 ];
@@ -1228,10 +1234,16 @@ const EDITOR_RUN = {
   frameBack: () => seek(ed.T - 1 / 30),
   frameFwd: () => seek(ed.T + 1 / 30),
   subs: () => (ed.sel?.type === 'subs' ? select(null) : selectSubs()),
+  posCenterH: () => placeSelection('centerH'),
+  posCenter: () => placeSelection('center'),
+  posUp: () => placeSelection('up'),
+  posDown: () => placeSelection('down'),
+  posLeft: () => placeSelection('left'),
+  posRight: () => placeSelection('right'),
   deleteClip: () => deleteCurrentClip(),
   extract: () => askExtract(),
 };
-const REPEATABLE = new Set(['undo', 'redo', 'seekBack', 'seekFwd', 'frameBack', 'frameFwd']);
+const REPEATABLE = new Set(['undo', 'redo', 'seekBack', 'seekFwd', 'frameBack', 'frameFwd', 'posUp', 'posDown', 'posLeft', 'posRight']);
 const MODALS = ['#settings', '#diag', '#export-sheet', '#share', '#audio-sheet', '#audio-share'];
 const isTextField = t => t instanceof Element &&
   t.matches('textarea, select, input:not([type=range]):not([type=checkbox]):not([type=color]):not([type=radio])');
