@@ -152,6 +152,8 @@ jobs:
           $p = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
           Start-Sleep 1
           Write-Host "Mise à jour avec ffmpeg ouvert : code $($p.ExitCode), ffmpeg fermé : $($ff.HasExited)"
+          $log = Join-Path $env:TEMP 'clipo-maj.log'
+          if (Test-Path $log) { Get-Content $log } else { Write-Host "Aucun journal de l'installateur ($log) : le hook n'a pas tourné" }
           if (-not $ff.HasExited) { $ff.Kill(); Write-Host "::error::La mise à jour n'a pas fermé ffmpeg"; exit 1 }
           if ($p.ExitCode -ne $p1.ExitCode) { Write-Host "::error::Mise à jour : code $($p.ExitCode) (sans ffmpeg : $($p1.ExitCode))"; exit 1 }
           $want = (Get-FileHash app/resources/ffmpeg.exe).Hash
