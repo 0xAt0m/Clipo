@@ -134,6 +134,27 @@ jobs:
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # La mise à jour doit passer même si un ffmpeg de Clipo tourne encore
+      # (sinon : « Erreur lors de l'ouverture du fichier en écriture … ffmpeg.exe »).
+      - name: Tester une mise à jour avec ffmpeg ouvert
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1).FullName
+          Start-Process $setup -ArgumentList '/S' -Wait
+          $ffpath = "$env:LOCALAPPDATA\Clipo\resources\ffmpeg.exe"
+          if (-not (Test-Path $ffpath)) { throw "Installation : $ffpath absent" }
+          $ff = Start-Process $ffpath -ArgumentList '-hide_banner -loglevel error -re -f lavfi -i anullsrc -f null -' -PassThru -WindowStyle Hidden
+          Start-Sleep 3
+          if ($ff.HasExited) { throw "ffmpeg de test arrêté trop tôt" }
+          $p = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+          Start-Sleep 1
+          if (-not $ff.HasExited) { $ff.Kill(); throw "La mise à jour n'a pas fermé ffmpeg" }
+          if ($p.ExitCode -ne 0) { throw "Mise à jour : code $($p.ExitCode)" }
+          $want = (Get-FileHash app/resources/ffmpeg.exe).Hash
+          if ((Get-FileHash $ffpath).Hash -ne $want) { throw "ffmpeg.exe n'a pas été remplacé" }
+          Write-Host "Mise à jour avec ffmpeg ouvert : OK"
+          Start-Process "$env:LOCALAPPDATA\Clipo\uninstall.exe" -ArgumentList '/S' -Wait
+
       - uses: actions/upload-artifact@v4
         with:
           name: Clipo-installateur
