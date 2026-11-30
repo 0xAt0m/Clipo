@@ -468,6 +468,12 @@ function normVec(v) {
 
 async function saveProfiles(list) {
   await setConfig({ voice_profiles: list });
+  // Le clip ouvert suit tout de suite (les autres en s'ouvrant ou à l'export).
+  if (ed?.project?.subs && syncTracksFromProfiles(ed.project.subs)) {
+    renderTimeline();
+    if (ed.sel?.type === 'subs') { $('#inspector').dataset.id = ''; renderInspector(); }
+    scheduleSave();
+  }
 }
 
 // Passages (temps du clip) où parle la voix `spk`, 30 s au plus.
@@ -649,9 +655,26 @@ function srcToMontage(ts) {
 }
 
 // Sous-titres placés sur le temps du montage, prêts à dessiner (mis en cache).
+// Voix liées à un profil : nom et couleur suivent toujours le profil (Réglages →
+// Sous-titres), dans tous les clips. La piste Micro suit ton profil.
+function syncTracksFromProfiles(S) {
+  if (!S?.tracks?.length) return false;
+  const me = myProfile();
+  let changed = false;
+  for (const t of S.tracks) {
+    if (!t.profile && me && (t.me || /micro|^mic/i.test(t.key || ''))) { t.profile = me.id; changed = true; }
+    const p = profileById(t.profile);
+    if (!p) continue;
+    if (p.name && t.name !== p.name) { t.name = p.name; changed = true; }
+    if (p.color && t.color !== p.color) { t.color = p.color; changed = true; }
+  }
+  return changed;
+}
+
 function subsMontage() {
   const S = ed?.project.subs;
   if (!S || !S.enabled || !S.groups?.length) return null;
+  syncTracksFromProfiles(S);
   const sig = JSON.stringify([ed.project.pieces.map(p => [p.src, p.start, p.end]), S]);
   if (ed.subsSig === sig) return ed.subsCache;
   const groups = [];
@@ -871,6 +894,7 @@ function paintSubs(progressOnly) {
 
 function subsInspector(body) {
   const S = ed.project.subs;
+  syncTracksFromProfiles(S);
   const job = subJobs.get(ed.clip.path);
   $('#insp-title').textContent = 'Sous-titres';
   if (job) {
@@ -1147,6 +1171,7 @@ function renderSubsRow(L, pct) {
   if (!row || !lane) return;
   const S = ed.project.subs;
   const job = subJobs.get(ed.clip.path);
+  syncTracksFromProfiles(S);
   row.hidden = !S && !job;
   lane.textContent = '';
   if (job) lane.append(el('span', 'sublabel', job.text));
