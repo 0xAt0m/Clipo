@@ -52,7 +52,9 @@
     <div class="stage-wrap">
       <div id="stage" class="stage">
         <video id="video" playsinline preload="auto"></video>
+        <canvas id="textlayer"></canvas>
         <div id="overlays"></div>
+        <div id="subs-hit" class="ov subs" title="Glisser pour placer les sous-titres" style="display:none"></div>
       </div>
     </div>
     <aside class="side" id="side" hidden>
@@ -71,6 +73,7 @@
     <button id="t-undo" class="btn" title="Annuler (Ctrl+Z)">Annuler</button>
     <button id="t-redo" class="btn" title="Rétablir (Ctrl+Y)">Rétablir</button>
     <div class="spacer"></div>
+    <button id="t-subs" class="btn" title="Sous-titres automatiques (transcription locale)">Sous-titres</button>
     <button id="t-text" class="btn">+ Texte</button>
     <button id="t-image" class="btn">+ Image</button>
     <button id="t-video" class="btn">+ Vidéo</button>
@@ -79,6 +82,7 @@
     <div class="tl-row"><div class="gut"><span class="tname">Vidéo</span></div><div id="tl-pieces" class="lane pieces"></div></div>
     <div id="tl-waves"></div>
     <div class="tl-row" id="tl-ov-row" hidden><div class="gut"><span class="tname">Calques</span></div><div id="tl-overlays" class="lane ovs"></div></div>
+    <div class="tl-row" id="tl-sub-row" hidden><div class="gut"><span class="tname">Sous-titres</span></div><div id="tl-sub-lane" class="lane subs"></div></div>
     <div id="playhead"></div>
   </div>
   <p class="hint">Glissez un bord d'un morceau pour ajuster son début ou sa fin : la trame ne bouge pas, les parties retirées restent hachurées. Pour retirer un passage : <b>Couper</b> <kbd data-key="split">S</kbd> avant et après, cliquer le morceau, <b>Supprimer</b> <kbd data-key="delete">C</kbd>. <kbd data-key="back">Échap</kbd> revient aux clips.</p>
@@ -128,6 +132,19 @@
       <label class="row sub"><span>Nom de la piste</span><input type="text" id="s-sblabel" spellcheck="false" maxlength="24"></label>
       <label class="row sub"><span>Application</span><input type="text" id="s-sbapp" spellcheck="false"></label>
       <label class="row sub"><span>Retard <small id="s-sboff-val"></small></span><input type="range" id="s-sboff" min="0" max="300" step="10"></label>
+
+      <h3>Sous-titres <small id="s-sub-state"></small></h3>
+      <label class="row"><span>Générer à l'ouverture d'un clip <small>transcription locale en arrière-plan ; sinon, bouton « Sous-titres » de l'éditeur</small></span><input type="checkbox" id="s-sub-auto"></label>
+      <label class="row"><span>Modèle <small>téléchargé une seule fois ; le GPU sert s'il est disponible</small></span><select id="s-sub-model"></select></label>
+      <label class="row"><span>Langue parlée</span>
+        <select id="s-sub-lang">
+          <option value="fr">Français</option><option value="auto">Détection automatique</option>
+          <option value="en">Anglais</option><option value="es">Espagnol</option><option value="de">Allemand</option>
+          <option value="it">Italien</option><option value="pt">Portugais</option><option value="nl">Néerlandais</option>
+          <option value="pl">Polonais</option><option value="ar">Arabe</option><option value="tr">Turc</option>
+          <option value="ru">Russe</option><option value="ja">Japonais</option><option value="ko">Coréen</option><option value="zh">Chinois</option>
+        </select></label>
+      <label class="row"><span>Créer aussi un .srt et un .ass <small>à côté de la vidéo exportée</small></span><input type="checkbox" id="s-sub-files"></label>
 
       <h3>Bibliothèque</h3>
       <div class="row"><span>Autres dossiers <small>clips SteelSeries GG, OBS… pistes audio reconnues</small></span><button id="s-dir-add" class="btn">Ajouter</button></div>
@@ -230,6 +247,8 @@
 </div>
 
 <div id="toasts"></div>
+<script src="textrender.js"></script>
 <script src="app.js"></script>
+<script src="textui.js"></script>
 </body>
 </html>

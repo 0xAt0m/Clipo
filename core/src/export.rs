@@ -45,6 +45,10 @@ pub struct Project {
     pub pieces: Vec<Piece>,
     #[serde(default)]
     pub overlays: Vec<Overlay>,
+    /// Textes et sous-titres animés : suite d'images transparentes (fichier ffconcat,
+    /// une image par changement d'état), sur le temps du montage.
+    #[serde(default)]
+    pub sequence: Option<String>,
     pub output: String,
     /// Taille maximale du fichier en Mo (None = qualité d'origine).
     #[serde(default)]
@@ -197,6 +201,12 @@ pub fn plan(p: &Project, probe: &dyn Fn(&str) -> Result<MediaInfo, String>) -> R
             o.start, o.end
         ));
         vlabel = out;
+    }
+    if let Some(seq) = &p.sequence {
+        let idx = next_input;
+        inputs.extend(["-f".into(), "concat".into(), "-safe".into(), "0".into(), "-i".into(), seq.clone()]);
+        fc.push(format!("[{idx}:v:0]format=rgba,scale={w}:{h}[seq];[{vlabel}][seq]overlay=0:0:eof_action=pass:format=auto[vt]"));
+        vlabel = "vt".into();
     }
 
     let mut args: Vec<String> = vec!["-y".into()];
@@ -434,6 +444,7 @@ mod tests {
                 Piece { src: None, start: 7.0, end: 10.0, volume: 1.0 },
             ],
             overlays: vec![Overlay { png: "o.png".into(), start: 1.0, end: 3.0 }],
+            sequence: Some("textes.ffconcat".into()),
             output: "out.mp4".into(),
             target_mb: None,
         };
@@ -446,6 +457,9 @@ mod tests {
         assert!(fc.contains("scale=1920:1080"), "dimensions paires");
         assert!(fc.contains("anullsrc"), "vidéo insérée sans son = silence");
         assert!(fc.contains("[vc][2:v:0]overlay=0:0:enable='between(t,1.000,3.000)'"));
+        assert!(fc.contains("[3:v:0]format=rgba,scale=1920:1080[seq];[vo0][seq]overlay"), "textes animés par-dessus les calques");
+        assert!(plan.args.windows(6).any(|w| w == ["-f", "concat", "-safe", "0", "-i", "textes.ffconcat"]));
+        assert_eq!(plan.args[plan.args.iter().position(|a| a == "-map").unwrap() + 1], "[vt]");
         assert!(!plan.two_pass);
         let small = plan_for(&Project { target_mb: Some(10), ..p.clone() });
         assert!(small.two_pass && small.video.contains(&"9272k".to_string()), "{:?}", small.video);
@@ -464,6 +478,7 @@ mod tests {
                 Piece { src: None, start: 5.0, end: 6.5, volume: 1.0 },
             ],
             overlays: vec![],
+            sequence: None,
             output: String::new(),
             target_mb: None,
         };
@@ -497,7 +512,7 @@ mod tests {
 
     #[test]
     fn empty_project_is_rejected() {
-        let p = Project { main: "a".into(), track_count: 0, mix_first: false, volumes: vec![], pieces: vec![], overlays: vec![], output: "o".into(), target_mb: None };
+        let p = Project { main: "a".into(), track_count: 0, mix_first: false, volumes: vec![], pieces: vec![], overlays: vec![], sequence: None, output: "o".into(), target_mb: None };
         assert!(plan(&p, &|_| Ok(info(1))).is_err());
     }
 }

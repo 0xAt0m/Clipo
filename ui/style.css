@@ -248,3 +248,53 @@ input[type=number] { width: 78px; }
 .row > span.chips { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; max-width: 62%; padding: 4px 0; }
 .row > span > span { display: inline; }
 #s-sbname { font-weight: inherit; }
+
+/* v1.2 : textes stylés et sous-titres automatiques */
+#textlayer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.ov.text { color: transparent; -webkit-text-stroke: 0; min-width: 20px; min-height: 16px; }
+.ov.text:hover, .ov.subs:hover { outline-color: rgba(255, 255, 255, .35); }
+.ov.subs { cursor: grab; }
+.side { width: 300px; }
+.stwrap { display: flex; flex-direction: column; gap: 8px; }
+.stsec { border-top: 1px solid var(--line); padding-top: 8px; }
+.stsec summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--muted); list-style: none; display: flex; align-items: center; gap: 6px; }
+.stsec summary::before { content: '▸'; font-size: 10px; transition: transform .12s; }
+.stsec[open] summary::before { transform: rotate(90deg); }
+.stsec summary:hover { color: var(--text); }
+.stbody { display: flex; flex-direction: column; gap: 9px; padding-top: 9px; }
+.presetrow { display: flex; gap: 6px; align-items: center; }
+.presetrow select { flex: 1; min-width: 0; }
+.presetrow input { flex: 1; }
+.btn.small { height: 30px; padding: 0 10px; font-size: 12px; }
+.btn.fontbtn { width: 100%; text-align: left; font-size: 17px; height: 38px; overflow: hidden; text-overflow: ellipsis; }
+.toggles { display: flex; gap: 5px; flex-wrap: wrap; }
+.btn.tog { height: 30px; min-width: 34px; padding: 0 8px; font-weight: 700; }
+.btn.tog.on { border-color: var(--accent); color: var(--accent-2); background: #2a1d1a; }
+.fontpop { position: fixed; z-index: 40; width: 290px; max-height: 370px; display: flex; flex-direction: column; gap: 6px; padding: 8px;
+  background: var(--panel); border: 1px solid #3a3a46; border-radius: 10px; box-shadow: 0 12px 32px rgba(0, 0, 0, .5); }
+.fontpop input { width: 100%; }
+.fontlist { overflow-y: auto; display: flex; flex-direction: column; }
+.fontcat { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 8px 6px 3px; }
+.fontitem { padding: 5px 8px; border-radius: 6px; cursor: pointer; font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fontitem:hover { background: var(--panel-2); }
+.fontitem.on { color: var(--accent-2); }
+.voices { display: flex; flex-direction: column; gap: 6px; }
+.voice { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; }
+.voice input[type=text] { height: 28px; min-width: 0; }
+.sublines { display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; padding: 6px 2px 2px 0; }
+.subline { display: grid; grid-template-columns: auto 1fr auto; gap: 5px; align-items: center; }
+.subline .tc { appearance: none; border: 0; border-left: 3px solid var(--c); background: var(--panel-2); color: var(--muted); font: 11px/1 inherit; font-variant-numeric: tabular-nums; padding: 7px 6px; border-radius: 5px; cursor: pointer; }
+.subline .tc:hover { color: var(--text); }
+.subline input { height: 28px; min-width: 0; font-size: 13px; }
+.subline input.doubt { border-color: #8a6a20; background: #2a2416; }
+.subacts { display: flex; gap: 6px; flex-wrap: wrap; }
+.subjob { display: flex; flex-direction: column; gap: 8px; }
+.lane.subs { height: 20px; display: block; }
+.subbar { position: absolute; top: 2px; bottom: 2px; border-radius: 4px; background: color-mix(in srgb, var(--c) 55%, #1d1d23); border: 1px solid color-mix(in srgb, var(--c) 80%, #000); min-width: 3px; cursor: pointer; }
+.subbar.sel { box-shadow: 0 0 0 1px var(--accent); }
+#tl-sub-row.off .subbar { opacity: .35; }
+#tl-sub-row { margin-top: 5px; }
+.sublabel { font-size: 11px; color: var(--muted); padding: 2px 6px; white-space: nowrap; }
+.sheet-body h3 small { text-transform: none; letter-spacing: 0; font-weight: 400; margin-left: 6px; color: #f5b83d; }
+#tl-sub-row .gut .tname { flex-basis: auto; }
+.fontitem, .fontcat { flex: none; }

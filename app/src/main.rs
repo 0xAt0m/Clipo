@@ -6,6 +6,7 @@ use clipo_core::clip::{self, ClipInfo};
 use clipo_core::config::Config;
 use clipo_core::export::{self, Project};
 use clipo_core::ffmpeg::{self, MediaInfo};
+use clipo_core::subtitles;
 use clipo_core::{Engine, Status};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -27,6 +28,8 @@ struct AppState {
     toggle_key: Mutex<String>,
     /// Mise à jour trouvée au démarrage, en attente de l'accord de l'utilisateur.
     update: Mutex<Option<tauri_plugin_updater::Update>>,
+    /// Une transcription à la fois (elle occupe déjà plusieurs cœurs).
+    transcribing: AtomicBool,
 }
 
 // ───────────────────────────── Mises à jour ─────────────────────────────
@@ -445,6 +448,103 @@ fn write_overlay(state: State<AppState>, data_url: String) -> Result<String, Str
     Ok(path.to_string_lossy().into_owned())
 }
 
+// ───────────────────────────── Sous-titres ─────────────────────────────
+
+#[derive(serde::Serialize)]
+struct SubtitleModels {
+    /// Le module de transcription est livré avec cette installation.
+    available: bool,
+    models: Vec<subtitles::ModelState>,
+}
+
+#[tauri::command(async)]
+fn subtitle_models(state: State<AppState>) -> SubtitleModels {
+    let ffmpeg = state.engine.lock().unwrap().ffmpeg.clone();
+    SubtitleModels { available: subtitles::available(&ffmpeg), models: subtitles::list_models() }
+}
+
+#[derive(serde::Serialize, Clone)]
+struct TranscribeProgress {
+    clip: String,
+    stage: &'static str,
+    p: f64,
+}
+
+/// Transcrit une piste d'un clip en arrière-plan (hors du fil de l'interface,
+/// processus en priorité basse) ; la progression arrive par « subtitle-progress ».
+#[tauri::command(async)]
+fn transcribe(app: AppHandle, state: State<AppState>, job: subtitles::Job) -> Result<subtitles::Transcript, String> {
+    if state.transcribing.swap(true, Ordering::SeqCst) {
+        return Err("Une transcription est déjà en cours.".into());
+    }
+    let (ffmpeg, work) = {
+        let e = state.engine.lock().unwrap();
+        (e.ffmpeg.clone(), e.log_dir().join("transcription"))
+    };
+    let clip = job.clip.clone();
+    let r = subtitles::transcribe(&ffmpeg, &work, &job, &|p| {
+        let _ = app.emit("subtitle-progress", TranscribeProgress { clip: clip.clone(), stage: p.stage, p: p.p });
+    });
+    state.transcribing.store(false, Ordering::SeqCst);
+    r
+}
+
+#[tauri::command(async)]
+fn system_fonts() -> Vec<String> {
+    subtitles::system_fonts()
+}
+
+#[derive(serde::Deserialize)]
+struct SeqFrame {
+    /// Image écrite par write_overlay.
+    png: String,
+    /// Durée d'affichage (s).
+    dur: f64,
+}
+
+/// Écrit la liste ffconcat des images de textes animés (à côté des images).
+#[tauri::command(async)]
+fn write_sequence(state: State<AppState>, frames: Vec<SeqFrame>) -> Result<String, String> {
+    if frames.is_empty() {
+        return Err("Aucune image.".into());
+    }
+    let dir = state.engine.lock().unwrap().log_dir().join("overlays");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let name = |f: &SeqFrame| -> Result<String, String> {
+        let p = PathBuf::from(&f.png);
+        if p.parent() != Some(dir.as_path()) {
+            return Err("Image hors du dossier des calques.".into());
+        }
+        Ok(p.file_name().unwrap_or_default().to_string_lossy().into_owned())
+    };
+    let mut list = String::from("ffconcat version 1.0\n");
+    for f in &frames {
+        list.push_str(&format!("file '{}'\nduration {:.4}\n", name(f)?, f.dur.max(0.001)));
+    }
+    // ffmpeg ignore la durée de la dernière entrée sans cette répétition.
+    list.push_str(&format!("file '{}'\n", name(frames.last().unwrap())?));
+    let n = state.overlay_seq.fetch_add(1, Ordering::Relaxed);
+    let path = dir.join(format!("textes_{n}.ffconcat"));
+    std::fs::write(&path, list).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Écrit un fichier de sous-titres (.srt ou .ass) à côté d'une vidéo exportée.
+#[tauri::command(async)]
+fn write_sidecar(output: String, ext: String, content: String) -> Result<String, String> {
+    if !["srt", "ass"].contains(&ext.as_str()) {
+        return Err("Format inconnu.".into());
+    }
+    let out = PathBuf::from(&output);
+    if !out.exists() {
+        return Err("Vidéo introuvable.".into());
+    }
+    let path = out.with_extension(&ext);
+    // BOM UTF-8 : les lecteurs Windows lisent alors les accents correctement.
+    std::fs::write(&path, format!("\u{feff}{content}")).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 #[tauri::command(async)]
 fn export_project(app: AppHandle, state: State<AppState>, project: Project) -> Result<String, String> {
     let (ffmpeg, log) = {
@@ -628,7 +728,12 @@ fn main() {
             get_diagnostics,
             test_sound,
             plan_output,
-            file_size
+            file_size,
+            subtitle_models,
+            transcribe,
+            system_fonts,
+            write_sequence,
+            write_sidecar
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -647,6 +752,7 @@ fn main() {
                 overlay_seq: AtomicU32::new(0),
                 toggle_key: Mutex::new(String::new()),
                 update: Mutex::new(None),
+                transcribing: AtomicBool::new(false),
             });
             build_tray(&handle)?;
             // Une seule vérification des mises à jour, au démarrage.

@@ -109,6 +109,20 @@ Quand un jeu est détecté, Clipo ne filme que sa fenêtre (pas le second écran
 l'application au premier plan lancée par Steam, Ubisoft Connect, Epic, Battle.net, Riot, EA… ou
 occupant tout l'écran. Sans jeu détecté, c'est l'écran choisi dans Réglages → Vidéo qui est filmé.
 
+### Sous-titres automatiques
+
+Bouton **Sous-titres** de l'éditeur (ou Réglages → Sous-titres → « Générer à l'ouverture d'un clip »).
+
+- **Transcription locale** avec [whisper.cpp](https://github.com/ggml-org/whisper.cpp) : rien n'est envoyé en ligne. Le modèle est téléchargé une seule fois (Précis, large-v3-turbo, 574 Mo, par défaut ; ou Rapide, small, 190 Mo). La carte graphique sert si elle est disponible (Vulkan), sinon le processeur, en priorité basse : le jeu et l'enregistrement passent avant.
+- **Voix** : la piste Micro (toi) et la piste Vocal (Discord) sont transcrites séparément ; sur la piste Discord, chaque ami est reconnu (sherpa-onnx, modèle de 28 Mo téléchargé une fois) et reçoit sa couleur. Sans pistes séparées : le son du clip.
+- **Style TikTok / Shorts** : groupes de 2 à 5 mots, mot prononcé surligné (couleur de sa voix), apparition animée. Mêmes options de style que les textes.
+- **Correction** : chaque ligne se corrige dans le panneau (les mots incertains sont signalés) ; une voix se renomme, change de couleur ou se masque.
+- **Export** : sous-titres incrustés ; en option (Réglages), un `.srt` et un `.ass` à côté de la vidéo.
+
+### Textes
+
+Polices embarquées (grasses, manuscrites, rétro, gaming…) et polices installées sur Windows, avec aperçu ; taille, couleur ou dégradé, gras, italique, majuscules, contour, ombre, encadré, opacité, espacement des lettres et des lignes, alignement, rotation ; animations d'entrée et de sortie (fondu, pop, glissement, machine à écrire). Un style s'enregistre comme préréglage réutilisable.
+
 ### Partager et enregistrer une copie
 
 **Partager** prépare un fichier compressé temporaire et l'affiche dans une fenêtre : glissez-le
