@@ -117,6 +117,9 @@ Bouton **Sous-titres** de l'éditeur (ou Réglages → Sous-titres → « Géné
 - **Voix** : la piste Micro (toi) et la piste Vocal (Discord) sont transcrites séparément ; sur la piste Discord, chaque ami est reconnu (sherpa-onnx, modèle de 28 Mo téléchargé une fois) et reçoit sa couleur. Sans pistes séparées : le son du clip.
 - **Style TikTok / Shorts** : groupes de 2 à 5 mots, mot prononcé surligné (couleur de sa voix), apparition animée. Mêmes options de style que les textes.
 - **Correction** : chaque ligne se corrige dans le panneau (les mots incertains sont signalés) et peut changer de voix ; « + Ajouter une ligne ici » ajoute un passage non transcrit à la tête de lecture ; une voix se renomme, change de couleur, se masque, ou se fusionne avec une autre (menu ≡, quand un ami est compté deux fois).
+- **Voix mémorisées** : ☆ à côté d'une voix (après lui avoir donné un prénom) garde son empreinte vocale, localement ; dans les clips suivants, elle est reconnue et prend son prénom et sa couleur. Ton profil fixe le nom et la couleur de la piste Micro. Liste dans Réglages → Sous-titres.
+- **Durée** : glisser une ligne sur la bande « Sous-titres » la déplace, tirer ses bords change sa durée ; réglage fin (Début, Fin) dans le panneau, qui reste ouvert et suit la lecture (touche U).
+- **Style par défaut** : Réglages → Sous-titres, avec aperçu.
 - **Export** : sous-titres incrustés ; en option (Réglages), un `.srt` et un `.ass` à côté de la vidéo.
 
 ### Textes

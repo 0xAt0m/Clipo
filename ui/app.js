@@ -70,6 +70,7 @@ const EDITOR_ACTIONS = [
   ['seekFwd', 'Avancer d\'une seconde', 'ArrowRight'],
   ['frameBack', 'Image précédente', 'Shift+ArrowLeft'],
   ['frameFwd', 'Image suivante', 'Shift+ArrowRight'],
+  ['subs', 'Ouvrir / fermer les sous-titres', 'U'],
   ['deleteClip', 'Supprimer le clip', ''],
   ['extract', 'Extraire l\'audio', ''],
 ];
@@ -1009,11 +1010,12 @@ $('#timeline').onpointerdown = e => {
   const x = xOf(e);
   const hit = pieceAt(x, L);
   const overPieces = e.target.closest('#tl-pieces');
-  select(overPieces && hit ? { type: 'piece', id: hit.id } : null);
+  // Panneau des sous-titres ouvert : il reste ouvert et suit la tête de lecture.
+  if (ed.sel?.type !== 'subs') select(overPieces && hit ? { type: 'piece', id: hit.id } : null);
   seek(timeOf(x, L));
   drag(e, ev => seek(timeOf(xOf(ev), L)));
 };
-$('#overlays').onpointerdown = () => ed && select(null);
+$('#overlays').onpointerdown = () => ed && ed.sel?.type !== 'subs' && select(null);
 
 $('#play').onclick = () => (ed.playing ? pause() : play());
 $('#t-split').onclick = doSplit;
@@ -1225,6 +1227,7 @@ const EDITOR_RUN = {
   seekFwd: () => seek(ed.T + 1),
   frameBack: () => seek(ed.T - 1 / 30),
   frameFwd: () => seek(ed.T + 1 / 30),
+  subs: () => (ed.sel?.type === 'subs' ? select(null) : selectSubs()),
   deleteClip: () => deleteCurrentClip(),
   extract: () => askExtract(),
 };

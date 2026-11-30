@@ -83,6 +83,93 @@ function openFontPicker(anchor, current, pick) {
 
 // Panneau de style, partagé par les textes et les sous-titres.
 // `get()` rend le style courant ; `apply(patch)` le modifie (annulation gérée par l'appelant).
+// ── Couleur avec pipette : un clic sur l'image de la vidéo prend sa couleur.
+// (La pipette du sélecteur de Windows ne fonctionne pas dans Clipo.)
+function colorField(value, title, onChange) {
+  const box = el('span', 'colorfield');
+  const c = el('input');
+  c.type = 'color'; c.value = value; c.title = title;
+  c.oninput = () => onChange(c.value, false);
+  c.onchange = () => onChange(c.value, true);
+  const pick = el('button', 'ico pipette');
+  pick.type = 'button';
+  pick.title = 'Pipette : cliquer sur la vidéo pour prendre une couleur';
+  pick.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>';
+  pick.onclick = async () => {
+    const v = await pickColor();
+    if (!v) return;
+    c.value = v;
+    onChange(v, true);
+  };
+  box.append(c, pick);
+  box.input = c;
+  return box;
+}
+
+let picking = null;
+function pickColor() {
+  if (picking) { picking.cancel(); return Promise.resolve(null); }
+  const stage = $('#overlays')?.parentElement;
+  if (!stage || !ed) { toast('Ouvre un clip pour prendre une couleur dans la vidéo.'); return Promise.resolve(null); }
+  return new Promise(resolve => {
+    const veil = el('div', 'pickveil');
+    const tip = el('div', 'picktip', 'Clique sur la vidéo pour prendre une couleur · Échap pour annuler');
+    const dot = el('div', 'pickdot');
+    veil.append(tip, dot);
+    stage.append(veil);
+    const done = v => {
+      veil.remove();
+      document.removeEventListener('keydown', onKey, true);
+      picking = null;
+      resolve(v);
+    };
+    const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); done(null); } };
+    document.addEventListener('keydown', onKey, true);
+    picking = { cancel: () => done(null) };
+    veil.onpointermove = e => {
+      const r = veil.getBoundingClientRect();
+      dot.style.left = `${e.clientX - r.left}px`;
+      dot.style.top = `${e.clientY - r.top}px`;
+    };
+    veil.onpointerdown = async e => {
+      e.stopPropagation();
+      e.preventDefault();
+      const v = await colorAt(e.clientX, e.clientY);
+      if (!v) { toast('Clique sur l\'image de la vidéo.'); return; }
+      done(v);
+    };
+  });
+}
+
+const hex2 = n => n.toString(16).padStart(2, '0');
+
+// Couleur de la vidéo visible au point (x, y) de l'écran.
+async function colorAt(x, y) {
+  const v = [...document.querySelectorAll('.stage video')].find(o => o.style.visibility !== 'hidden' && o.videoWidth);
+  if (!v) return null;
+  const r = v.getBoundingClientRect();
+  const k = Math.min(r.width / v.videoWidth, r.height / v.videoHeight);
+  const w = v.videoWidth * k, h = v.videoHeight * k;
+  const fx = (x - r.left - (r.width - w) / 2) / w, fy = (y - r.top - (r.height - h) / 2) / h;
+  if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return null;
+  const px = Math.min(v.videoWidth - 1, Math.floor(fx * v.videoWidth));
+  const py = Math.min(v.videoHeight - 1, Math.floor(fy * v.videoHeight));
+  try {
+    const cv = document.createElement('canvas');
+    cv.width = 1; cv.height = 1;
+    const g = cv.getContext('2d', { willReadFrequently: true });
+    g.drawImage(v, px, py, 1, 1, 0, 0, 1, 1);
+    const d = g.getImageData(0, 0, 1, 1).data;
+    return `#${hex2(d[0])}${hex2(d[1])}${hex2(d[2])}`;
+  } catch (err) {
+    // Image protégée (autre origine) : ffmpeg lit le pixel dans le fichier.
+    const loc = locate(ed.T);
+    try {
+      return await invoke('pick_color', { path: loc.p.src || ed.clip.path, t: v.currentTime, x: px, y: py });
+    } catch (e2) { fail(e2); return null; }
+  }
+}
+
 function styleEditor(body, get, apply, opts = {}) {
   const sec = (title, open) => {
     const d = el('details', 'stsec');
@@ -113,10 +200,10 @@ function styleEditor(body, get, apply, opts = {}) {
     return r;
   };
   const color = (box, label, key) => {
-    const c = el('input');
-    c.type = 'color'; c.value = get()[key] || '#ffffff';
-    c.oninput = () => apply({ [key]: c.value });
-    c.onchange = () => apply(null, true);
+    const c = colorField(get()[key] || '#ffffff', label, (v, final) => {
+      if (final) apply({ [key]: v }, true);
+      else apply({ [key]: v });
+    });
     return row(box, label, c);
   };
   const check = (box, label, key, after) => {
@@ -313,6 +400,7 @@ function drawTextLayer() {
   }
   const sm = subsMontage();
   ed.subsBox = sm ? T.drawSubtitles(g, W, H, sm, ed.T) : null;
+  followSubs();
   if (ed.subsBox) ed.subsBox = { x: ed.subsBox.x / dpr, y: ed.subsBox.y / dpr, w: ed.subsBox.w / dpr, h: ed.subsBox.h / dpr };
   const hit = $('#subs-hit');
   if (hit) {
@@ -345,10 +433,94 @@ function subtitleTracks(clip) {
   const out = [];
   const mic = tr.findIndex(t => /micro|^mic/i.test(t.name));
   const voc = tr.findIndex(t => /vocal|discord|voice|voix/i.test(t.name));
-  if (mic >= 0) out.push({ key: tr[mic].name, name: 'Toi', audio_index: first + mic });
+  if (mic >= 0) out.push({ key: tr[mic].name, name: 'Toi', audio_index: first + mic, me: true });
   if (voc >= 0) out.push({ key: tr[voc].name, name: 'Discord', audio_index: first + voc, friends: true });
   if (!out.length) out.push({ key: 'Son', name: 'Voix', audio_index: 0 });
   return out.map((t, i) => ({ ...t, color: SPEAKER_COLORS[i % SPEAKER_COLORS.length], off: false }));
+}
+
+// ── Voix mémorisées (Réglages → Sous-titres) : toi et tes amis.
+const voiceProfiles = () => (Array.isArray(cfg.voice_profiles) ? cfg.voice_profiles : []);
+const profileById = id => (id ? voiceProfiles().find(p => p.id === id) : null);
+const myProfile = () => voiceProfiles().find(p => p.me);
+const friendProfiles = () => voiceProfiles().filter(p => !p.me && Array.isArray(p.emb) && p.emb.length);
+
+function normVec(v) {
+  const n = Math.hypot(...v);
+  return n > 0 ? v.map(x => x / n) : v;
+}
+
+async function saveProfiles(list) {
+  await setConfig({ voice_profiles: list });
+}
+
+// Passages (temps du clip) où parle la voix `spk`, 30 s au plus.
+function voiceRanges(S, spk) {
+  const out = [];
+  let total = 0;
+  for (const g of S.groups) {
+    if ((g.spk || 0) !== spk || g.manual) continue;
+    const a = g.words[0].start, b = g.words[g.words.length - 1].end;
+    if (b - a < 0.2) continue;
+    const last = out[out.length - 1];
+    if (last && a - last[1] < 0.3) last[1] = b; else out.push([a, b]);
+    total += b - a;
+    if (total > 30) break;
+  }
+  return out;
+}
+
+// Bouton ★ d'une voix : crée ou complète le profil (nom, couleur, empreinte vocale).
+async function rememberVoice(S, i, nameInput) {
+  const t = S.tracks[i];
+  const list = voiceProfiles().map(p => ({ ...p }));
+  if (t.me || /micro|^mic/i.test(t.key)) {
+    let me = list.find(p => p.me);
+    if (!me) { me = { id: 'moi', me: true }; list.push(me); }
+    Object.assign(me, { name: t.name, color: t.color });
+    t.profile = me.id;
+    await saveProfiles(list);
+    toast(`Profil « ${t.name} » enregistré : ta piste Micro prendra ce nom et cette couleur.`);
+    return true;
+  }
+  if (/^(Ami \d+|Discord|Voix)$/.test(t.name) && !t.profile) {
+    toast('Donne d\'abord un prénom à cette voix, puis clique sur ★.');
+    nameInput?.focus();
+    nameInput?.select();
+    return false;
+  }
+  const ranges = voiceRanges(S, i);
+  if (!ranges.length) { toast('Cette voix ne parle pas assez dans ce clip.', { error: true }); return false; }
+  toast('Analyse de la voix…');
+  let emb;
+  try {
+    emb = await invoke('voice_embedding', { clip: ed.clip.path, audioIndex: t.audio_index, ranges });
+  } catch (e) { fail(e); return false; }
+  let p = list.find(x => x.id === t.profile) || list.find(x => !x.me && x.name.toLowerCase() === t.name.toLowerCase());
+  if (p && Array.isArray(p.emb) && p.emb.length === emb.length) {
+    // Profil existant : l'empreinte devient la moyenne des clips mémorisés.
+    const n = p.n || 1;
+    p.emb = normVec(p.emb.map((x, k) => x * n + emb[k]));
+    p.n = n + 1;
+  } else if (p) {
+    p.emb = emb; p.n = 1;
+  } else {
+    p = { id: 'p' + Date.now().toString(36), emb, n: 1 };
+    list.push(p);
+  }
+  Object.assign(p, { name: t.name, color: t.color });
+  t.profile = p.id;
+  t.key = `profil:${p.id}`;
+  await saveProfiles(list);
+  toast(p.n > 1 ? `Voix de ${t.name} complétée (${p.n} clips) : elle sera encore mieux reconnue.` : `Voix de ${t.name} mémorisée : elle sera reconnue dans les prochains clips.`);
+  return true;
+}
+
+// Nom ou couleur changés dans l'éditeur sur une voix mémorisée : le profil suit.
+function syncProfile(t) {
+  if (!t.profile) return;
+  const list = voiceProfiles().map(p => (p.id === t.profile ? { ...p, name: t.name, color: t.color } : p));
+  saveProfiles(list);
 }
 
 const STAGES = { download: 'Téléchargement du modèle (une seule fois)', audio: 'Lecture de la piste', vad: 'Détection de la parole', transcribe: 'Transcription', voices: 'Reconnaissance des voix', done: 'Terminé' };
@@ -371,16 +543,26 @@ async function generateSubs() {
     for (let i = 0; i < tracks.length; i++) {
       const t = tracks[i];
       job.track = tracks.length > 1 ? `${t.name} (${i + 1}/${tracks.length})` : '';
-      const r = await invoke('transcribe', { job: { clip: clip.path, audio_index: t.audio_index, model: cfg.subtitle_model, language: cfg.subtitle_lang, voices: !!t.friends } });
+      const profiles = t.friends ? friendProfiles().map(p => ({ id: p.id, emb: p.emb })) : [];
+      const r = await invoke('transcribe', { job: { clip: clip.path, audio_index: t.audio_index, model: cfg.subtitle_model, language: cfg.subtitle_lang, voices: !!t.friends, profiles } });
       language = r.language || language;
-      const voices = [...new Set(r.words.map(w => w.voice).filter(v => v != null))].sort();
-      if (t.friends && voices.length > 1) {
-        // Plusieurs amis sur la même piste : une voix (et une couleur) chacun.
+      const voices = [...new Set(r.words.map(w => w.voice).filter(v => v != null))].sort((a, b) => a - b);
+      const known = r.voice_profiles || [];
+      if (t.friends && voices.length) {
+        // Amis sur la piste Discord : une voix (et une couleur) chacun ; un ami mémorisé
+        // reprend son prénom et sa couleur.
         const base = found.length;
-        voices.forEach(v => found.push({ ...t, key: `${t.key}#${v}`, name: `Ami ${v + 1}` }));
+        let unknown = 0;
+        const single = voices.length === 1 && !known[voices[0]];
+        voices.forEach(v => {
+          const pid = known[v];
+          if (pid) found.push({ ...t, key: `profil:${pid}`, profile: pid });
+          else found.push({ ...t, key: single ? t.key : `${t.key}#${v}`, name: single ? t.name : `Ami ${++unknown}` });
+        });
         for (const w of r.words) words.push({ ...w, spk: base + voices.indexOf(w.voice ?? voices[0]) });
       } else {
-        found.push(t);
+        const me = t.me && myProfile();
+        found.push(me ? { ...t, profile: me.id } : t);
         for (const w of r.words) words.push({ ...w, spk: found.length - 1 });
       }
     }
@@ -390,7 +572,15 @@ async function generateSubs() {
     fail(e);
     return;
   }
-  found.forEach((t, i) => { t.color = SPEAKER_COLORS[i % SPEAKER_COLORS.length]; });
+  // Couleurs : celle du profil, sinon une couleur libre de la palette.
+  const used = new Set(found.map(t => profileById(t.profile)?.color).filter(Boolean));
+  const free = SPEAKER_COLORS.filter(c => !used.has(c));
+  let ci = 0;
+  found.forEach(t => {
+    const p = profileById(t.profile);
+    if (p) { t.name = p.name; t.color = p.color; }
+    else t.color = free[ci++ % free.length] || SPEAKER_COLORS[0];
+  });
   subJobs.delete(clip.path);
   words.sort((a, b) => a.start - b.start);
   const maxWords = prev?.maxWords || 4;
@@ -401,6 +591,7 @@ async function generateSubs() {
     tracks: found.map(t => {
       const old = prev?.tracks?.find(p => p.key === t.key);
       const { friends, ...rest } = t;
+      if (t.profile) return old ? { ...rest, off: old.off } : rest;
       return old ? { ...rest, name: old.name, color: old.color, off: old.off } : rest;
     }),
     groups: T.groupWords(words, { maxWords }).map(gp => ({ ...gp, id: uid() })),
@@ -493,6 +684,52 @@ function retime(gp, text) {
     return { text: p, start: s, end: t0 + ((t1 - t0) * acc) / tot, p: 1, spk: gp.spk };
   });
 }
+
+// Ligne du clip sous la tête de lecture (temps du clip), ou la dernière commencée.
+function subLineAt() {
+  const S = ed?.project.subs;
+  if (!S?.groups?.length) return null;
+  const loc = locate(ed.T);
+  if (loc.p.src) return null;
+  const t = loc.local;
+  let best = null;
+  for (const g of S.groups) {
+    if (g.start <= t + 0.01) best = g;
+    if (g.start <= t && t < g.end) return g;
+  }
+  return best;
+}
+
+// Le panneau suit la lecture : la ligne en cours est surlignée et reste visible.
+function followSubs() {
+  if (ed?.sel?.type !== 'subs') return;
+  const list = document.querySelector('#insp-body .sublines');
+  if (!list) return;
+  const g = subLineAt();
+  const id = g?.id || '';
+  if (list.dataset.cur === id) return;
+  list.dataset.cur = id;
+  for (const r of list.children) r.classList.toggle('cur', r.dataset.id === id);
+  const row = id && list.querySelector(`.subline[data-id="${id}"]`);
+  if (row && !list.contains(document.activeElement)) {
+    const top = row.offsetTop - list.offsetTop, bottom = top + row.offsetHeight;
+    if (top < list.scrollTop || bottom > list.scrollTop + list.clientHeight) list.scrollTop = top - list.clientHeight / 3;
+  }
+  ed.subLine = id || ed.subLine;
+  paintTiming?.();
+}
+
+// Nouveaux début et fin d'une ligne (temps du clip) : ses mots suivent.
+function retimeLine(gp, a, b) {
+  const s0 = gp.start, e0 = Math.max(gp.end, s0 + 0.01);
+  a = Math.max(0, a);
+  b = Math.max(a + 0.2, b);
+  const k = (b - a) / (e0 - s0);
+  gp.words = gp.words.map(w => ({ ...w, start: a + (w.start - s0) * k, end: a + (w.end - s0) * k }));
+  gp.start = a;
+  gp.end = b;
+}
+let paintTiming = null;
 
 // « Cette voix est la même que… » : la voix `from` rejoint `to` et disparaît de la liste.
 function mergeVoice(from, to) {
@@ -623,10 +860,20 @@ function subsInspector(body) {
       const cb = el('input'); cb.type = 'checkbox'; cb.checked = !t.off; cb.title = 'Afficher cette voix';
       cb.onchange = () => edit(() => { t.off = !cb.checked; }, true);
       const nm = el('input'); nm.type = 'text'; nm.value = t.name; nm.title = `Piste ${t.key}`;
-      nm.onchange = () => edit(() => { t.name = nm.value.trim() || t.key; }, true);
-      const c = el('input'); c.type = 'color'; c.value = t.color; c.title = 'Couleur du mot prononcé';
-      c.oninput = () => edit(() => { t.color = c.value; });
-      c.onchange = () => { pushed = false; };
+      nm.onchange = () => { edit(() => { t.name = nm.value.trim() || t.key; }, true); syncProfile(t); };
+      const c = colorField(t.color, 'Couleur du mot prononcé', (v, final) => {
+        edit(() => { t.color = v; }, final);
+        if (final) syncProfile(t);
+      });
+      const star = el('button', 'ico star' + (t.profile ? ' on' : ''), t.profile ? '★' : '☆');
+      star.title = t.profile ? 'Voix mémorisée : clique pour la compléter avec ce clip' : 'Mémoriser cette voix (prénom, couleur, empreinte vocale)';
+      star.disabled = !(t.me || /micro|^mic/i.test(t.key)) && subModels && subModels.profiles === false;
+      star.onclick = async () => {
+        star.disabled = true;
+        const ok = await rememberVoice(S, i, nm);
+        star.disabled = false;
+        if (ok) { edit(() => {}, true); star.textContent = '★'; star.classList.add('on'); star.title = 'Voix mémorisée : clique pour la compléter avec ce clip'; }
+      };
       const mg = el('select', 'merge');
       mg.title = 'Cette voix est en fait celle de…';
       mg.append(new Option('≡', ''));
@@ -640,7 +887,7 @@ function subsInspector(body) {
         $('#inspector').dataset.id = '';
         renderInspector();
       };
-      r.append(cb, nm, c, mg);
+      r.append(cb, nm, c, star, mg);
       v.append(r);
     });
     body.append(v);
@@ -666,6 +913,7 @@ function subsInspector(body) {
     lines.querySelector('summary').textContent = `Texte (${S.groups.length} lignes)`;
     for (const gp of S.groups) {
       const r = el('div', 'subline');
+      r.dataset.id = gp.id;
       const tb = el('button', 'tc', fmt(gp.start));
       tb.title = 'Aller à cette ligne';
       tb.style.setProperty('--c', S.tracks?.[gp.spk || 0]?.color || '#888');
@@ -700,7 +948,7 @@ function subsInspector(body) {
         if (!words) fillLines();
         else { inp.classList.remove('doubt'); inp.title = ''; }
       };
-      inp.onfocus = () => { const t = srcToMontage(gp.start); if (t != null) seek(t + 0.01); };
+      inp.onfocus = () => { ed.subLine = gp.id; paintTiming?.(); const t = srcToMontage(gp.start); if (t != null) seek(t + 0.01); };
       const x = el('button', 'ico', '✕');
       x.title = 'Supprimer la ligne';
       x.onclick = () => { edit(() => { S.groups = S.groups.filter(g => g !== gp); }, true); fillLines(); };
@@ -723,6 +971,44 @@ function subsInspector(body) {
   };
   list.addEventListener('change', e => { if (e.target.classList?.contains('spk')) lastSpk = Number(e.target.value); });
   lines.append(add);
+
+  // Durée de la ligne en cours : début et fin, au dixième de seconde.
+  const timing = el('div', 'subtiming');
+  const tLab = el('span', 'note');
+  const field = (label, key) => {
+    const box = el('label', 'tfield');
+    const minus = el('button', 'ico', '−'); minus.type = 'button'; minus.title = `${label} −0,1 s`;
+    const inp = el('input'); inp.type = 'number'; inp.step = '0.1'; inp.min = '0';
+    const plus = el('button', 'ico', '+'); plus.type = 'button'; plus.title = `${label} +0,1 s`;
+    const set = v => {
+      const gp = S.groups.find(g => g.id === ed.subLine);
+      if (!gp || !Number.isFinite(v)) return;
+      edit(() => { if (key === 'start') retimeLine(gp, v, gp.end); else retimeLine(gp, gp.start, v); S.groups.sort((a, b) => a.start - b.start); }, true);
+      paintTiming();
+      const row = list.querySelector(`.subline[data-id="${gp.id}"] .tc`);
+      if (row) row.textContent = fmt(gp.start);
+    };
+    minus.onclick = () => { const gp = S.groups.find(g => g.id === ed.subLine); if (gp) set(Math.round((gp[key] - 0.1) * 100) / 100); };
+    plus.onclick = () => { const gp = S.groups.find(g => g.id === ed.subLine); if (gp) set(Math.round((gp[key] + 0.1) * 100) / 100); };
+    inp.onchange = () => set(Number(inp.value));
+    box.append(el('span', null, label), minus, inp, plus);
+    box.input = inp;
+    return box;
+  };
+  const fStart = field('Début', 'start'), fEnd = field('Fin', 'end');
+  timing.append(tLab, fStart, fEnd);
+  lines.append(timing);
+  paintTiming = () => {
+    if (!timing.isConnected) { paintTiming = null; return; }
+    const gp = S.groups.find(g => g.id === ed.subLine);
+    timing.classList.toggle('off', !gp);
+    if (!gp) { tLab.textContent = 'Clique une ligne pour régler sa durée (ou tire ses bords sur la bande « Sous-titres »).'; return; }
+    tLab.textContent = `« ${gp.words.map(w => w.text).join(' ').slice(0, 40)} » · ${(gp.end - gp.start).toFixed(1).replace('.', ',')} s`;
+    if (document.activeElement !== fStart.input) fStart.input.value = gp.start.toFixed(2);
+    if (document.activeElement !== fEnd.input) fEnd.input.value = gp.end.toFixed(2);
+  };
+  ed.subLine = subLineAt()?.id || null;
+  paintTiming();
 
   const stbox = el('div', 'stwrap');
   body.append(stbox);
@@ -770,8 +1056,36 @@ function renderSubsRow(L, pct) {
     b.style.width = pct(Math.max(0.05, x1 - x0));
     b.style.setProperty('--c', S.tracks?.[gp.spk || 0]?.color || '#7c4dff');
     if (S.tracks?.[gp.spk || 0]?.off) b.style.opacity = 0.3;
-    b.title = gp.words.map(w => w.text).join(' ');
-    b.onpointerdown = ev => { ev.stopPropagation(); select({ type: 'subs' }); seek(s + 0.01); };
+    b.title = gp.words.map(w => w.text).join(' ') + ' · glisser pour déplacer, tirer un bord pour la durée';
+    if (gp.id === ed.subLine && ed.sel?.type === 'subs') b.classList.add('cur');
+    const gl = el('div', 'grip l'), gr = el('div', 'grip');
+    b.append(gl, gr);
+    b.onpointerdown = ev => {
+      ev.stopPropagation();
+      const mode = ev.target === gl ? 'l' : ev.target === gr ? 'r' : 'm';
+      const x0 = ev.clientX, w = lane.clientWidth, D = L.D;
+      const a0 = gp.start, e0 = gp.end;
+      let pushed = false;
+      ed.subLine = gp.id;
+      if (ed.sel?.type !== 'subs') select({ type: 'subs' }); else { paintTiming?.(); renderTimeline(); }
+      seek(s + 0.01);
+      drag(ev, e2 => {
+        if (!pushed && Math.abs(e2.clientX - x0) < 3) return;
+        if (!pushed) { snapshot(); pushed = true; }
+        const dt = Math.round(((e2.clientX - x0) / w) * D * 20) / 20;
+        if (mode === 'l') retimeLine(gp, Math.min(a0 + dt, e0 - 0.2), e0);
+        else if (mode === 'r') retimeLine(gp, a0, Math.max(e0 + dt, a0 + 0.2));
+        else retimeLine(gp, Math.max(0, a0 + dt), Math.max(0, a0 + dt) + (e0 - a0));
+        renderTimeline();
+        paintTiming?.();
+      }, () => {
+        if (!pushed) return;
+        S.groups.sort((a, b) => a.start - b.start);
+        changed();
+        const row = document.querySelector(`#insp-body .subline[data-id="${gp.id}"] .tc`);
+        if (row) row.textContent = fmt(gp.start);
+      });
+    };
     lane.append(b);
   }
 }
@@ -860,6 +1174,66 @@ async function fillSubtitleSettings() {
   for (const x of m.models) sel.append(new Option(`${x.label} · ${x.installed ? 'installé' : x.note.split(' · ')[0] + ' à télécharger'}`, x.id));
   sel.value = cfg.subtitle_model;
   $('#s-sub-state').textContent = m.available ? '' : 'module absent de cette installation';
+  fillVoiceProfiles();
+  fillDefaultSubStyle();
+}
+
+// Réglages → Sous-titres → Voix mémorisées.
+function fillVoiceProfiles() {
+  const box = $('#s-voices');
+  box.textContent = '';
+  const list = voiceProfiles();
+  $('#s-me-add').hidden = !!myProfile();
+  if (!list.length) {
+    box.append(el('p', 'note', 'Aucune voix mémorisée. Dans l\'éditeur, donne un prénom à une voix puis clique sur ☆ : elle sera reconnue dans les prochains clips, avec son nom et sa couleur.'));
+    return;
+  }
+  for (const p of list) {
+    const r = el('div', 'vprofile');
+    const nm = el('input'); nm.type = 'text'; nm.value = p.name || ''; nm.maxLength = 32;
+    nm.onchange = () => saveProfiles(voiceProfiles().map(x => (x.id === p.id ? { ...x, name: nm.value.trim() || x.name } : x)));
+    const c = colorField(p.color || '#7c4dff', 'Couleur de cette voix', (v, final) => {
+      if (final) saveProfiles(voiceProfiles().map(x => (x.id === p.id ? { ...x, color: v } : x)));
+    });
+    const info = el('small', null, p.me ? 'ta piste Micro' : `reconnue par sa voix · ${p.n || 1} clip${(p.n || 1) > 1 ? 's' : ''}`);
+    const x = el('button', 'ico', '✕');
+    x.title = 'Oublier cette voix';
+    x.onclick = async () => { await saveProfiles(voiceProfiles().filter(q => q.id !== p.id)); fillVoiceProfiles(); };
+    r.append(nm, c, info, x);
+    box.append(r);
+  }
+}
+
+// Réglages → Sous-titres → Style par défaut, avec aperçu.
+function defaultSubStyle() {
+  return { ...T.SUB_STYLE, ...(cfg.subtitle_style && typeof cfg.subtitle_style === 'object' ? cfg.subtitle_style : BUILTIN_PRESETS[2].style) };
+}
+function paintSubPreview() {
+  const c = $('#s-sub-preview');
+  if (!c) return;
+  const g = c.getContext('2d');
+  const W = c.width, H = c.height;
+  const grd = g.createLinearGradient(0, 0, W, H);
+  grd.addColorStop(0, '#2b2f4a'); grd.addColorStop(1, '#4a2b3a');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, W, H);
+  const words = ['Exemple', 'de', 'sous-titre'].map((text, i) => ({ text, start: i * 0.4, end: i * 0.4 + 0.4, p: 1 }));
+  const me = myProfile();
+  const sub = { x: 0.5, y: 0.8, style: defaultSubStyle(), speakers: [{ name: me?.name || 'Toi', color: me?.color || null }], groups: [{ spk: 0, start: 0, end: 1.2, words }] };
+  T.drawSubtitles(g, W, H, sub, 0.5);
+}
+function fillDefaultSubStyle() {
+  const wrap = $('#s-sub-style .stwrap');
+  wrap.textContent = '';
+  let timer = 0;
+  styleEditor(wrap, defaultSubStyle, (patch, final) => {
+    if (!patch) return;
+    cfg.subtitle_style = { ...defaultSubStyle(), ...patch };
+    paintSubPreview();
+    clearTimeout(timer);
+    timer = setTimeout(() => setConfig({ subtitle_style: cfg.subtitle_style }), final ? 0 : 400);
+  }, { subtitles: true, rebuild: fillDefaultSubStyle });
+  paintSubPreview();
 }
 function bindSubtitleSettings() {
   $('#s-sub-auto').onchange = () => setConfig({ subtitles_auto: $('#s-sub-auto').checked });
@@ -867,6 +1241,17 @@ function bindSubtitleSettings() {
   $('#s-sub-lang').onchange = () => setConfig({ subtitle_lang: $('#s-sub-lang').value });
   $('#s-sub-model').onchange = () => setConfig({ subtitle_model: $('#s-sub-model').value });
   $('#t-subs').onclick = selectSubs;
+  $('#s-me-add').onclick = async () => {
+    const list = voiceProfiles().map(p => ({ ...p }));
+    if (!list.some(p => p.me)) list.unshift({ id: 'moi', me: true, name: 'Toi', color: SPEAKER_COLORS[0] });
+    await saveProfiles(list);
+    fillVoiceProfiles();
+    paintSubPreview();
+  };
+  $('#s-sub-style-reset').onclick = async () => {
+    await setConfig({ subtitle_style: { ...T.SUB_STYLE, ...BUILTIN_PRESETS[2].style } });
+    fillDefaultSubStyle();
+  };
   bindSubsHit();
   listen('subtitle-progress', onSubProgress);
   refreshSubModels();

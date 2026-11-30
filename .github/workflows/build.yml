@@ -88,7 +88,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: app/resources/voices
-          key: voices-${{ env.SHERPA_VERSION }}-r1
+          key: voices-${{ env.SHERPA_VERSION }}-${{ hashFiles('tools/clipo-voix/**') }}-r2
 
       - name: Télécharger la reconnaissance des voix
         if: steps.voices-cache.outputs.cache-hit != 'true'
@@ -97,8 +97,18 @@ jobs:
           set -e
           mkdir -p app/resources/voices sdl
           curl -sSL -o sdl/s.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/$SHERPA_VERSION/sherpa-onnx-$SHERPA_VERSION-win-x64-static-MT-Release.tar.bz2"
-          tar xjf sdl/s.tar.bz2 -C sdl --wildcards '*/bin/sherpa-onnx-offline-speaker-diarization.exe'
+          tar xjf sdl/s.tar.bz2 -C sdl --wildcards '*/bin/sherpa-onnx-offline-speaker-diarization.exe' '*/include/*' '*/lib/*'
           cp sdl/*/bin/sherpa-onnx-offline-speaker-diarization.exe app/resources/voices/
+          # Empreintes vocales (profils d'amis) : petit outil compilé contre sherpa-onnx.
+          SDIR=$(cd sdl/sherpa-onnx-*-win-x64-static-MT-Release && pwd -W)
+          cmake -S tools/clipo-voix -B sdl/vbuild -DSHERPA_DIR="$SDIR"
+          cmake --build sdl/vbuild --config Release
+          cp sdl/vbuild/Release/clipo-voix.exe app/resources/voices/
+          curl -sSL -o sdl/campplus.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx
+          app/resources/ffmpeg.exe -loglevel error -y -f lavfi -i "sine=f=220:d=3" -ac 1 -ar 16000 -c:a pcm_s16le sdl/test.wav
+          n=$(app/resources/voices/clipo-voix.exe sdl/campplus.onnx sdl/test.wav 0:1.5,1.5:3 | head -1 | wc -w)
+          echo "clipo-voix : $n valeurs"
+          test "$n" -gt 100
           curl -sSL -o sdl/seg.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2
           tar xjf sdl/seg.tar.bz2 -C sdl
           cp sdl/sherpa-onnx-pyannote-segmentation-3-0/model.int8.onnx app/resources/voices/segmentation.onnx

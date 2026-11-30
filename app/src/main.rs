@@ -456,13 +456,19 @@ fn write_overlay(state: State<AppState>, data_url: String) -> Result<String, Str
 struct SubtitleModels {
     /// Le module de transcription est livré avec cette installation.
     available: bool,
+    /// Les profils de voix (empreintes) sont utilisables.
+    profiles: bool,
     models: Vec<subtitles::ModelState>,
 }
 
 #[tauri::command(async)]
 fn subtitle_models(state: State<AppState>) -> SubtitleModels {
     let ffmpeg = state.engine.lock().unwrap().ffmpeg.clone();
-    SubtitleModels { available: subtitles::available(&ffmpeg), models: subtitles::list_models() }
+    SubtitleModels {
+        available: subtitles::available(&ffmpeg),
+        profiles: subtitles::profiles_available(&ffmpeg),
+        models: subtitles::list_models(),
+    }
 }
 
 #[derive(serde::Serialize, Clone)]
@@ -489,6 +495,34 @@ fn transcribe(app: AppHandle, state: State<AppState>, job: subtitles::Job) -> Re
     });
     state.transcribing.store(false, Ordering::SeqCst);
     r
+}
+
+/// Pipette : couleur d'un pixel de la vidéo (quand l'aperçu ne peut pas être lu).
+#[tauri::command(async)]
+fn pick_color(state: State<AppState>, path: String, t: f64, x: u32, y: u32) -> Result<String, String> {
+    let ffmpeg = state.engine.lock().unwrap().ffmpeg.clone();
+    let out = clipo_core::ffmpeg::command(&ffmpeg)
+        .args(["-loglevel", "error", "-ss", &format!("{:.3}", t.max(0.0)), "-i", &path, "-frames:v", "1", "-vf"])
+        .arg(format!("crop=1:1:{x}:{y},format=rgb24"))
+        .args(["-f", "rawvideo", "pipe:1"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    match out.stdout.as_slice() {
+        [r, g, b, ..] => Ok(format!("#{r:02x}{g:02x}{b:02x}")),
+        _ => Err("Couleur introuvable à cet endroit.".into()),
+    }
+}
+
+/// Empreinte vocale des passages d'une voix (création ou enrichissement d'un profil).
+#[tauri::command(async)]
+fn voice_embedding(state: State<AppState>, clip: String, audio_index: u32, ranges: Vec<(f64, f64)>) -> Result<Vec<f32>, String> {
+    let (ffmpeg, work) = {
+        let e = state.engine.lock().unwrap();
+        (e.ffmpeg.clone(), e.log_dir().join("transcription"))
+    };
+    subtitles::embed_clip(&ffmpeg, &work, &clip, audio_index, &ranges)
 }
 
 #[tauri::command(async)]
@@ -733,6 +767,8 @@ fn main() {
             file_size,
             subtitle_models,
             transcribe,
+            voice_embedding,
+            pick_color,
             system_fonts,
             write_sequence,
             write_sidecar

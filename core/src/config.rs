@@ -81,6 +81,9 @@ pub struct Config {
     pub subtitle_style: serde_json::Value,
     /// Styles de texte enregistrés par l'utilisateur ({ name, style }).
     pub text_presets: Vec<serde_json::Value>,
+    /// Voix mémorisées ({ id, name, color, me, emb, n }) : toi (piste Micro) et tes amis,
+    /// reconnus d'un clip à l'autre par leur empreinte vocale.
+    pub voice_profiles: Vec<serde_json::Value>,
 }
 
 impl Default for Config {
@@ -130,6 +133,7 @@ impl Default for Config {
             subtitle_files: false,
             subtitle_style: serde_json::Value::Null,
             text_presets: Vec::new(),
+            voice_profiles: Vec::new(),
         }
     }
 }
@@ -209,6 +213,8 @@ impl Config {
         let lang = self.subtitle_lang.trim().to_lowercase();
         self.subtitle_lang = if lang.is_empty() || lang.len() > 5 { "auto".into() } else { lang };
         self.text_presets.truncate(100);
+        self.voice_profiles.retain(|p| p.get("id").and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty()));
+        self.voice_profiles.truncate(50);
         self
     }
 }

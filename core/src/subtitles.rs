@@ -162,6 +162,16 @@ pub struct Transcript {
     pub language: String,
     pub model: String,
     pub words: Vec<Word>,
+    /// Profil reconnu pour chaque voix (`Word::voice`), quand il y en a un.
+    #[serde(default)]
+    pub voice_profiles: Vec<Option<String>>,
+}
+
+/// Ami mémorisé : son empreinte vocale (normée), pour le reconnaître dans un clip.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ProfileRef {
+    pub id: String,
+    pub emb: Vec<f32>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -175,6 +185,9 @@ pub struct Job {
     /// Reconnaître les différentes voix de la piste (piste Discord : plusieurs amis).
     #[serde(default)]
     pub voices: bool,
+    /// Amis mémorisés à rechercher parmi les voix de la piste.
+    #[serde(default)]
+    pub profiles: Vec<ProfileRef>,
 }
 
 /// Étapes rapportées à l'interface.
@@ -320,7 +333,7 @@ pub fn parse_voices(out: &str) -> Vec<(f64, f64, u32)> {
 
 /// Attribue à chaque mot la voix du segment qui le contient (ou du plus proche,
 /// à moins d'une demi-seconde). Les voix sont renumérotées dans l'ordre d'apparition.
-pub fn assign_voices(words: &mut [Word], segs: &[(f64, f64, u32)]) {
+pub fn assign_voices(words: &mut [Word], segs: &[(f64, f64, u32)]) -> Vec<u32> {
     let mut order: Vec<u32> = Vec::new();
     for w in words.iter_mut() {
         let mid = (w.start + w.end) / 2.0;
@@ -352,6 +365,7 @@ pub fn assign_voices(words: &mut [Word], segs: &[(f64, f64, u32)]) {
         }
         next = w.voice;
     }
+    order
 }
 
 fn voices_dir(ffmpeg_path: &Path) -> PathBuf {
@@ -366,12 +380,7 @@ pub fn voices_available(ffmpeg_path: &Path) -> bool {
 fn diarize(ffmpeg_path: &Path, wav: &Path, progress: &dyn Fn(Progress)) -> Result<Vec<(f64, f64, u32)>, String> {
     let dir = voices_dir(ffmpeg_path);
     let exe = dir.join(if cfg!(windows) { "sherpa-onnx-offline-speaker-diarization.exe" } else { "sherpa-onnx-offline-speaker-diarization" });
-    let model = models_dir().join(VOICE_FILE);
-    if !std::fs::metadata(&model).map(|m| m.len() == VOICE_SIZE).unwrap_or(false) {
-        download(VOICE_URL, &model, Some(VOICE_SIZE), &|d, t| {
-            progress(Progress { stage: "download", p: if t > 0 { d as f64 / t as f64 } else { 0.0 } })
-        })?;
-    }
+    let model = voice_model(progress)?;
     progress(Progress { stage: "voices", p: 0.0 });
     let out = quiet(&exe)
         .arg("--clustering.cluster-threshold=0.6")
@@ -384,6 +393,126 @@ fn diarize(ffmpeg_path: &Path, wav: &Path, progress: &dyn Fn(Progress)) -> Resul
         .output()
         .map_err(|e| format!("Reconnaissance des voix impossible : {e}"))?;
     Ok(parse_voices(&String::from_utf8_lossy(&out.stdout)))
+}
+
+fn voice_model(progress: &dyn Fn(Progress)) -> Result<PathBuf, String> {
+    let model = models_dir().join(VOICE_FILE);
+    if !std::fs::metadata(&model).map(|m| m.len() == VOICE_SIZE).unwrap_or(false) {
+        download(VOICE_URL, &model, Some(VOICE_SIZE), &|d, t| {
+            progress(Progress { stage: "download", p: if t > 0 { d as f64 / t as f64 } else { 0.0 } })
+        })?;
+    }
+    Ok(model)
+}
+
+fn embed_tool(ffmpeg_path: &Path) -> PathBuf {
+    voices_dir(ffmpeg_path).join(if cfg!(windows) { "clipo-voix.exe" } else { "clipo-voix" })
+}
+
+pub fn profiles_available(ffmpeg_path: &Path) -> bool {
+    embed_tool(ffmpeg_path).exists()
+}
+
+/// Empreinte vocale (normée) de chaque groupe de passages du WAV ; `None` si trop court.
+fn embeddings(ffmpeg_path: &Path, wav: &Path, groups: &[Vec<(f64, f64)>]) -> Result<Vec<Option<Vec<f32>>>, String> {
+    let model = voice_model(&|_| {})?;
+    let args: Vec<String> = groups
+        .iter()
+        .map(|g| g.iter().map(|(a, b)| format!("{a:.3}:{b:.3}")).collect::<Vec<_>>().join(","))
+        .collect();
+    let out = quiet(&embed_tool(ffmpeg_path))
+        .arg(&model)
+        .arg(wav)
+        .args(&args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|e| format!("Empreinte vocale impossible : {e}"))?;
+    Ok(parse_embeddings(&String::from_utf8_lossy(&out.stdout), groups.len()))
+}
+
+pub fn parse_embeddings(out: &str, n: usize) -> Vec<Option<Vec<f32>>> {
+    let mut v: Vec<Option<Vec<f32>>> = out
+        .lines()
+        .map(|l| {
+            let x: Vec<f32> = l.split_whitespace().filter_map(|t| t.parse().ok()).collect();
+            normalize(x)
+        })
+        .collect();
+    v.resize(n, None);
+    v.truncate(n);
+    v
+}
+
+fn normalize(x: Vec<f32>) -> Option<Vec<f32>> {
+    let n = x.iter().map(|a| a * a).sum::<f32>().sqrt();
+    if x.len() < 16 || !(n > 0.0) {
+        return None;
+    }
+    Some(x.into_iter().map(|a| a / n).collect())
+}
+
+fn cosine(a: &[f32], b: &[f32]) -> f32 {
+    if a.len() != b.len() {
+        return -1.0;
+    }
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+/// Seuils de ressemblance (cosinus des empreintes CAM++).
+const SAME_VOICE: f32 = 0.45;
+const SAME_VOICE_AGAIN: f32 = 0.6;
+
+/// Associe chaque voix du clip (étiquette de la reconnaissance) à un ami mémorisé :
+/// meilleures paires d'abord, un ami par voix ; une deuxième voix très proche d'un ami
+/// déjà pris (la même personne coupée en deux) le rejoint.
+pub fn match_profiles(labels: &[(u32, Vec<f32>)], profiles: &[ProfileRef]) -> Vec<(u32, usize)> {
+    let mut pairs: Vec<(f32, u32, usize)> = Vec::new();
+    for (k, e) in labels {
+        for (i, p) in profiles.iter().enumerate() {
+            pairs.push((cosine(e, &p.emb), *k, i));
+        }
+    }
+    pairs.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut out: Vec<(u32, usize)> = Vec::new();
+    for &(sim, k, i) in &pairs {
+        if out.iter().any(|&(l, _)| l == k) {
+            continue;
+        }
+        let taken = out.iter().any(|&(_, j)| j == i);
+        if (!taken && sim >= SAME_VOICE) || (taken && sim >= SAME_VOICE_AGAIN) {
+            out.push((k, i));
+        }
+    }
+    out
+}
+
+/// Empreinte vocale de passages d'une piste d'un clip (création d'un profil d'ami).
+pub fn embed_clip(ffmpeg_path: &Path, work: &Path, clip: &str, audio_index: u32, ranges: &[(f64, f64)]) -> Result<Vec<f32>, String> {
+    if !profiles_available(ffmpeg_path) {
+        return Err("La reconnaissance des voix est absente de cette installation.".into());
+    }
+    std::fs::create_dir_all(work).map_err(|e| e.to_string())?;
+    let wav = work.join("profil.wav");
+    extract_wav(ffmpeg_path, clip, audio_index, &wav)?;
+    let r = embeddings(ffmpeg_path, &wav, &[ranges.to_vec()]);
+    let _ = std::fs::remove_file(&wav);
+    r?.into_iter().next().flatten().ok_or_else(|| "Passage trop court pour reconnaître cette voix.".into())
+}
+
+fn extract_wav(ffmpeg_path: &Path, clip: &str, audio_index: u32, wav: &Path) -> Result<(), String> {
+    let ok = ffmpeg::command(ffmpeg_path)
+        .args(["-loglevel", "error", "-y", "-i", clip, "-map"])
+        .arg(format!("0:a:{audio_index}"))
+        .args(["-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-map_metadata", "-1", "-fflags", "+bitexact", "-flags:a", "+bitexact"])
+        .arg(wav)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if ok { Ok(()) } else { Err("Impossible de lire la piste audio du clip.".into()) }
 }
 
 /// Outils livrés à côté de ffmpeg.exe.
@@ -413,20 +542,7 @@ pub fn transcribe(ffmpeg_path: &Path, work: &Path, job: &Job, progress: &dyn Fn(
 
     // 1. Piste audio → WAV 16 kHz mono (en-tête minimal pour gate_wav).
     progress(Progress { stage: "audio", p: 0.0 });
-    let ok = ffmpeg::command(ffmpeg_path)
-        .args(["-loglevel", "error", "-y", "-i", &job.clip, "-map"])
-        .arg(format!("0:a:{}", job.audio_index))
-        .args(["-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-map_metadata", "-1", "-fflags", "+bitexact", "-flags:a", "+bitexact"])
-        .arg(&wav)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if !ok {
-        return Err("Impossible de lire la piste audio du clip.".into());
-    }
+    extract_wav(ffmpeg_path, &job.clip, job.audio_index, &wav)?;
 
     // 2. Zones de parole.
     progress(Progress { stage: "vad", p: 0.0 });
@@ -442,7 +558,7 @@ pub fn transcribe(ffmpeg_path: &Path, work: &Path, job: &Job, progress: &dyn Fn(
     let speech = parse_vad(&String::from_utf8_lossy(&out.stdout));
     if speech.is_empty() {
         let _ = std::fs::remove_file(&wav);
-        return Ok(Transcript { language: job.language.clone(), model: job.model.clone(), words: vec![] });
+        return Ok(Transcript { language: job.language.clone(), model: job.model.clone(), words: vec![], voice_profiles: vec![] });
     }
     let mut bytes = std::fs::read(&wav).map_err(|e| e.to_string())?;
     gate_wav(&mut bytes, &speech, 0.25)?;
@@ -492,6 +608,30 @@ pub fn transcribe(ffmpeg_path: &Path, work: &Path, job: &Job, progress: &dyn Fn(
     } else {
         None
     };
+    // Amis mémorisés : leurs voix prennent l'étiquette 1000 + n° du profil.
+    let voices = match voices {
+        Some(mut segs) if !job.profiles.is_empty() && profiles_available(ffmpeg_path) => {
+            let mut labels: Vec<u32> = segs.iter().map(|s| s.2).collect();
+            labels.sort();
+            labels.dedup();
+            let groups: Vec<Vec<(f64, f64)>> =
+                labels.iter().map(|k| segs.iter().filter(|s| s.2 == *k).map(|s| (s.0, s.1)).collect()).collect();
+            match embeddings(ffmpeg_path, &wav, &groups) {
+                Ok(embs) => {
+                    let known: Vec<(u32, Vec<f32>)> =
+                        labels.iter().zip(embs).filter_map(|(k, e)| e.map(|e| (*k, e))).collect();
+                    for (k, i) in match_profiles(&known, &job.profiles) {
+                        for s in segs.iter_mut().filter(|s| s.2 == k) {
+                            s.2 = 1000 + i as u32;
+                        }
+                    }
+                }
+                Err(e) => eprintln!("[clipo] empreintes : {e}"),
+            }
+            Some(segs)
+        }
+        v => v,
+    };
     let _ = std::fs::remove_file(&wav);
     let json_path = base.with_extension("json");
     if !status.success() || !json_path.exists() {
@@ -503,11 +643,16 @@ pub fn transcribe(ffmpeg_path: &Path, work: &Path, job: &Job, progress: &dyn Fn(
     let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("Résultat illisible : {e}"))?;
     let language = json["result"]["language"].as_str().unwrap_or(&job.language).to_string();
     let mut words = words_from_json(&json, &speech);
+    let mut voice_profiles = Vec::new();
     if let Some(v) = voices.filter(|v| !v.is_empty()) {
-        assign_voices(&mut words, &v);
+        let order = assign_voices(&mut words, &v);
+        voice_profiles = order
+            .iter()
+            .map(|&k| k.checked_sub(1000).and_then(|i| job.profiles.get(i as usize)).map(|p| p.id.clone()))
+            .collect();
     }
     progress(Progress { stage: "done", p: 1.0 });
-    Ok(Transcript { language, model: job.model.clone(), words })
+    Ok(Transcript { language, model: job.model.clone(), words, voice_profiles })
 }
 
 /// Familles de polices installées sur Windows (registre), pour le sélecteur.
@@ -634,6 +779,20 @@ mod tests {
         let v: Vec<Option<u32>> = words.iter().map(|x| x.voice).collect();
         // speaker_01 parle en premier : il devient la voix 0.
         assert_eq!(v, vec![Some(0), Some(0), Some(1), Some(1)]);
+    }
+
+    #[test]
+    fn profils_reconnus() {
+        let e = |a: f32, b: f32| normalize(vec![a, b, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]).unwrap();
+        let profiles = vec![ProfileRef { id: "tom".into(), emb: e(1.0, 0.0) }, ProfileRef { id: "lea".into(), emb: e(0.0, 1.0) }];
+        // Voix 0 ≈ Léa, voix 1 ≈ Tom, voix 2 inconnue, voix 3 ≈ Tom encore (coupé en deux).
+        let labels = vec![(0, e(0.1, 1.0)), (1, e(1.0, 0.2)), (2, e(-1.0, 0.05)), (3, e(1.0, 0.3))];
+        let mut m = match_profiles(&labels, &profiles);
+        m.sort();
+        assert_eq!(m, vec![(0, 1), (1, 0), (3, 0)]);
+        let out = "0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5 0.5\n-\n";
+        let v = parse_embeddings(out, 3);
+        assert!(v[0].is_some() && v[1].is_none() && v[2].is_none());
     }
 
     #[test]
