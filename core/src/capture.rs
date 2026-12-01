@@ -5,7 +5,8 @@
 //!  - Applications : une piste par application qui joue du son (Spotify, Firefox…),
 //!            SAUF le jeu, l'application vocale, la soundboard, Clipo et les
 //!            exclusions choisies par l'utilisateur ;
-//!  - Micro : périphérique d'entrée (rôle « Console », jamais un appareil CABLE) ;
+//!  - Micro : la voix nettoyée publiée par la soundboard (Echobox) quand elle est ouverte,
+//!            sinon le périphérique d'entrée (rôle « Console », jamais un appareil CABLE) ;
 //!  - Soundboard : voir `soundboard.rs` (tube nommé, pas WASAPI).
 //! Tout est ouvert en mode partagé : aucun appareil n'est jamais pris en exclusif.
 
@@ -112,7 +113,7 @@ pub fn capture_loop(track: Arc<Track>, shared: Arc<Shared>) {
                 nap(&shared, Duration::from_secs(1));
                 continue;
             }
-            Kind::Mic => win::mic(&track, &shared),
+            Kind::Mic => mic_or_soundboard(&track, &shared),
             Kind::Soundboard | Kind::App => Ok(()),
         };
         if let Err(e) = result {
@@ -121,6 +122,39 @@ pub fn capture_loop(track: Arc<Track>, shared: Arc<Shared>) {
         track.active.store(false, Ordering::Relaxed);
         nap(&shared, Duration::from_secs(1));
     }
+}
+
+/// Piste Micro : la voix déjà nettoyée par la soundboard si elle la publie (et si l'option
+/// est active), sinon le périphérique. Pendant la capture du périphérique, on regarde chaque
+/// seconde si le tube de la voix est apparu, pour y passer ; s'il se ferme (soundboard quittée
+/// ou relancée), on revient au périphérique au tour suivant.
+#[cfg(windows)]
+fn mic_or_soundboard(track: &Track, shared: &Shared) -> Result<(), String> {
+    use crate::soundboard::{run_stream, voice_pipe_available, VOICE_PIPE_NAME};
+    use std::cell::Cell;
+    use std::time::Instant;
+    let apps = &shared.apps;
+    let prefer = shared.cfg.mic_from_soundboard;
+    let pid = apps.soundboard_pid.load(Ordering::Relaxed);
+    if prefer && pid != 0 && voice_pipe_available() {
+        if let Ok(pipe) = std::fs::OpenOptions::new().read(true).open(VOICE_PIPE_NAME) {
+            apps.mic_from_soundboard.store(true, Ordering::Relaxed);
+            let keep = || !shared.stop.load(Ordering::Relaxed) && apps.soundboard_pid.load(Ordering::Relaxed) == pid;
+            let result = run_stream(pipe, track, &keep, &|| {});
+            apps.mic_from_soundboard.store(false, Ordering::Relaxed);
+            return result.map_err(|e| format!("voix de la soundboard : {e}"));
+        }
+    }
+    apps.mic_from_soundboard.store(false, Ordering::Relaxed);
+    let last = Cell::new(Instant::now());
+    let keep = || {
+        if !prefer || last.get().elapsed() < Duration::from_secs(1) {
+            return true;
+        }
+        last.set(Instant::now());
+        !(apps.soundboard_pid.load(Ordering::Relaxed) != 0 && voice_pipe_available())
+    };
+    win::mic(track, shared, &keep)
 }
 
 #[cfg(windows)]
@@ -192,7 +226,7 @@ mod win {
 
     /// Micro : rôle « Console » de Windows (le rôle « Communications » peut être
     /// tenu par VB-Cable), et jamais un appareil CABLE.
-    pub fn mic(track: &Track, shared: &Shared) -> Result<(), String> {
+    pub fn mic(track: &Track, shared: &Shared, keep: &dyn Fn() -> bool) -> Result<(), String> {
         let en = DeviceEnumerator::new().map_err(err)?;
         let col = en.get_device_collection(Direction::Capture).map_err(err)?;
         let wanted = if shared.mic == "default" || shared.mic.is_empty() {
@@ -216,7 +250,7 @@ mod win {
         };
         let dev = col.get_device_with_name(&name).map_err(err)?;
         let client = dev.get_iaudioclient().map_err(err)?;
-        stream(client, track, 0, shared, &|| true)
+        stream(client, track, 0, shared, keep)
     }
 
     /// Processus qui ont une session audio ouverte (active ou en pause) sur une sortie.

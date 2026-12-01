@@ -22,6 +22,8 @@ pub struct Apps {
     pub soundboard_pid: AtomicU32,
     /// Le flux « sons seuls » de la soundboard est reçu.
     pub soundboard_stream: AtomicBool,
+    /// La piste Micro reçoit la voix nettoyée par la soundboard (sinon : le périphérique).
+    pub mic_from_soundboard: AtomicBool,
     /// Dernière erreur de connexion au flux de la soundboard (vide si aucune).
     pub soundboard_error: Mutex<String>,
     /// Processus en cours : PID → PID du parent (pour la capture application par application).
