@@ -806,6 +806,13 @@ fn main() {
             std::thread::spawn(move || loop {
                 let state = h.state::<AppState>();
                 let busy = state.saving.load(Ordering::SeqCst);
+                // Détection de la capture hors du verrou (longue au premier lancement
+                // après une mise à jour, le temps que Windows analyse le nouveau ffmpeg).
+                let pending = state.engine.lock().unwrap().pending_detection();
+                if let Some((ffmpeg, cfg, log)) = pending {
+                    let pipe = clipo_core::ffmpeg::detect_pipeline(&ffmpeg, &cfg, &log, 0);
+                    state.engine.lock().unwrap().set_detected(pipe);
+                }
                 let changed = state.engine.lock().unwrap().maintain(busy);
                 if changed {
                     let _ = h.emit("status-changed", ());

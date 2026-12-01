@@ -128,6 +128,31 @@ impl Engine {
         Ok(())
     }
 
+    /// Le buffer doit démarrer mais la méthode de capture n'est pas encore connue :
+    /// renvoie de quoi la détecter (ffmpeg, réglages, journal). La détection lance
+    /// jusqu'à douze essais de ffmpeg : elle se fait sans tenir le verrou du moteur,
+    /// sinon la fenêtre reste blanche et « ne répond pas » (les commandes de
+    /// l'interface attendent ce verrou sur le fil principal).
+    pub fn pending_detection(&self) -> Option<(PathBuf, Config, PathBuf)> {
+        let needed = self.ffmpeg_ok
+            && self.pipeline.is_none()
+            && self.recorder.is_none()
+            && self.start_error.is_none()
+            && self.should_run();
+        needed.then(|| (self.ffmpeg.clone(), self.cfg.clone(), self.tmp.join("detect.log")))
+    }
+
+    /// Résultat d'une détection faite hors du verrou (voir `pending_detection`).
+    pub fn set_detected(&mut self, pipe: Option<Pipeline>) {
+        if self.pipeline.is_some() {
+            return;
+        }
+        match pipe {
+            Some(p) => self.pipeline = Some(p),
+            None => self.start_error = Some("Aucune méthode de capture de l'écran ne fonctionne sur ce PC.".into()),
+        }
+    }
+
     pub fn stop_buffer(&mut self) {
         if let Some(r) = self.recorder.take() {
             r.stop();

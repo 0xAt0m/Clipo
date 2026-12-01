@@ -171,6 +171,47 @@ jobs:
           Write-Host "Mise à jour avec ffmpeg ouvert : OK"
           Start-Process "$env:LOCALAPPDATA\Clipo\uninstall.exe" -ArgumentList '/S' -Wait
 
+      # Mise à jour lancée depuis Clipo (comme l'updater : /P /UPDATE /R) : le Clipo
+      # relancé doit répondre. Témoin : la dernière version publiée, puis ce build.
+      - name: Tester le redémarrage après une mise à jour
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          function Test-Relaunch($setup, $label) {
+            Start-Process $setup -ArgumentList '/S' -Wait | Out-Null
+            $exe = "$env:LOCALAPPDATA\Clipo\Clipo.exe"
+            Start-Process $exe | Out-Null
+            Start-Sleep 15
+            Remove-Item (Join-Path $env:TEMP 'clipo-maj.log') -ErrorAction SilentlyContinue
+            $t0 = Get-Date
+            Start-Process $setup -ArgumentList '/P /UPDATE /R' -Wait | Out-Null
+            Write-Host "[$label] installateur : $([int]((Get-Date) - $t0).TotalSeconds) s"
+            $ok = $false
+            foreach ($i in 1..12) {
+              Start-Sleep 5
+              $ps = @(Get-Process Clipo -ErrorAction SilentlyContinue)
+              $desc = ($ps | ForEach-Object { "pid $($_.Id) répond=$($_.Responding) fenêtre='$($_.MainWindowTitle)'" }) -join ' ; '
+              Write-Host "[$label] +$($i*5) s : $($ps.Count) Clipo : $desc"
+              if ($ps.Count -ge 1 -and @($ps | Where-Object { -not $_.Responding }).Count -eq 0 -and @($ps | Where-Object { $_.MainWindowTitle }).Count -ge 1) { $ok = $true }
+            }
+            $log = Join-Path $env:TEMP 'clipo-maj.log'
+            if (Test-Path $log) { Get-Content $log | ForEach-Object { Write-Host "[$label] $_" } }
+            Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'Clipo.exe' -or ($_.Name -eq 'msedgewebview2.exe' -and $_.CommandLine -like '*app.clipo.desktop*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            Start-Sleep 2
+            Start-Process "$env:LOCALAPPDATA\Clipo\uninstall.exe" -ArgumentList '/S' -Wait | Out-Null
+            Start-Sleep 2
+            return $ok
+          }
+          New-Item -ItemType Directory -Force temoin | Out-Null
+          gh release download --repo '${{ github.repository }}' --pattern '*-setup.exe' --dir temoin 2>&1 | Out-Host
+          $old = Get-ChildItem temoin/*-setup.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($old) { $r = Test-Relaunch $old.FullName "publiée $($old.Name)"; Write-Host "Version publiée : relance OK = $r" }
+          $new = (Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1).FullName
+          $r = Test-Relaunch $new 'ce build'
+          if (-not $r) { Write-Host "::error::Après la mise à jour, Clipo relancé ne répond pas ou n'a pas de fenêtre"; exit 1 }
+          Write-Host "Redémarrage après mise à jour : OK"
+
       - uses: actions/upload-artifact@v4
         with:
           name: Clipo-installateur
