@@ -158,8 +158,8 @@ Réglages → **Changer de PC** :
 
 1. Sur l'ancien PC, **Exporter…** : cocher « Réglages et profils » (raccourcis, pistes,
    sous-titres, voix mémorisées, styles de texte, son de confirmation) et/ou « Clips et
-   montages » (vidéos, projets de montage, images et vidéos insérées), puis choisir où
-   enregistrer le fichier `.zip`. Les clips des dossiers supplémentaires (SteelSeries, OBS…)
+   montages » (vidéos, projets de montage, images et vidéos insérées), puis choisir le dossier
+   où enregistrer l'archive (`Clipo-export-AAAA-MM-JJ.zip`). Les clips des dossiers supplémentaires (SteelSeries, OBS…)
    sont facultatifs.
 2. Copier ce fichier sur le nouveau PC (clé USB, disque, cloud).
 3. Sur le nouveau PC, **Importer…** et choisir le fichier.

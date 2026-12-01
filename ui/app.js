@@ -1883,14 +1883,15 @@ async function openTransferExport() {
   $('#tr-export').hidden = false;
   $('#tr-x-go').onclick = async () => {
     const opts = { settings: $('#tr-x-settings').checked, clips: $('#tr-x-clips').checked, extra_clips: $('#tr-x-clips').checked && $('#tr-x-extra').checked };
-    const day = new Date().toISOString().slice(0, 10);
-    const dest = await dialog.save({ defaultPath: `Clipo-export-${day}.zip`, filters: [{ name: 'Archive Clipo', extensions: ['zip'] }] });
-    if (!dest) return;
+    // Choix d'un dossier (l'archive y prend un nom daté) : même boîte de dialogue que le reste de Clipo.
+    let dir;
+    try { dir = await dialog.open({ directory: true, title: "Dossier où enregistrer l'archive" }); } catch (e) { fail(e); return; }
+    if (!dir) return;
     $('#tr-export').hidden = true;
     try {
-      const m = await runTransfer('Export vers un autre PC…', () => invoke('export_transfer', { dest, opts }));
+      const { path, manifest: m } = await runTransfer('Export vers un autre PC…', () => invoke('export_transfer', { dir, opts }));
       const what = [m.settings ? 'réglages' : null, m.clips.length ? plural(m.clips.length, 'clip', 'clips') : null].filter(Boolean).join(' et ');
-      toast(`Export terminé : ${what} (${fmtBytes(m.total_bytes)}).`, { action: { label: 'Afficher', run: () => invoke('reveal', { path: dest }) } });
+      toast(`Export terminé : ${what} (${fmtBytes(m.total_bytes)}), ${path.split(/[\\/]/).pop()}.`, { action: { label: 'Afficher', run: () => invoke('reveal', { path }) } });
     } catch (e) { fail(e); }
   };
 }
