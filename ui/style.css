@@ -353,3 +353,5 @@ input[type=number] { width: 78px; }
 .screenpick { position: fixed; z-index: 2000; left: 50%; top: 12px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; background: rgba(0,0,0,.85); color: #fff; font-size: 12px; padding: 8px 12px; border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.4); pointer-events: none; white-space: nowrap; }
 .screenpick i { width: 22px; height: 22px; border-radius: 5px; border: 1px solid #fff; background: transparent; flex: none; }
 .screenpick b { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 62px; }
+.checks label > span small { display: block; margin-top: 2px; }
+.checks label > input { flex: none; }

@@ -10,6 +10,7 @@ use clipo_core::config::Config;
 use clipo_core::export::{self, Project};
 use clipo_core::ffmpeg::{self, MediaInfo};
 use clipo_core::subtitles;
+use clipo_core::transfer;
 use clipo_core::{Engine, Status};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -698,6 +699,44 @@ fn list_mics() -> Vec<String> {
     clipo_core::capture::list_mics()
 }
 
+// ───────────────────────── Transfert vers un autre PC ─────────────────────────
+
+/// Ce que contiendrait un export (nombre de clips, tailles, profils).
+#[tauri::command(async)]
+fn transfer_plan(state: State<AppState>) -> transfer::ExportPlan {
+    let cfg = state.engine.lock().unwrap().cfg.clone();
+    transfer::plan(&cfg)
+}
+
+/// Crée l'archive de transfert ; progression par l'événement « transfer-progress ».
+#[tauri::command(async)]
+fn export_transfer(app: AppHandle, state: State<AppState>, dest: String, opts: transfer::ExportOptions) -> Result<transfer::Manifest, String> {
+    let cfg = state.engine.lock().unwrap().cfg.clone();
+    let version = app.package_info().version.to_string();
+    transfer::export(&cfg, &opts, &version, Path::new(&dest), &|p| {
+        let _ = app.emit("transfer-progress", p);
+    })
+}
+
+#[tauri::command(async)]
+fn inspect_transfer(path: String) -> Result<transfer::Manifest, String> {
+    transfer::inspect(Path::new(&path))
+}
+
+/// Importe une archive : clips dans le dossier des clips d'ici, réglages adaptés à ce PC.
+#[tauri::command(async)]
+fn import_transfer(app: AppHandle, state: State<AppState>, path: String, opts: transfer::ImportOptions) -> Result<transfer::ImportReport, String> {
+    let current = state.engine.lock().unwrap().cfg.clone();
+    let mics = clipo_core::capture::list_mics();
+    let (cfg, report) = transfer::import(Path::new(&path), &current, &mics, &opts, &|p| {
+        let _ = app.emit("transfer-progress", p);
+    })?;
+    if let Some(cfg) = cfg {
+        apply_config(&app, cfg)?;
+    }
+    Ok(report)
+}
+
 // ───────────────────────────── Démarrage ─────────────────────────────
 
 /// Menu de l'icône ; `update` : version disponible à installer, le cas échéant.
@@ -805,6 +844,10 @@ fn main() {
             write_overlay,
             export_project,
             list_mics,
+            transfer_plan,
+            export_transfer,
+            inspect_transfer,
+            import_transfer,
             prepare_clip,
             waveform,
             get_diagnostics,

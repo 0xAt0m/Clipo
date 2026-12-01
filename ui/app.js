@@ -1745,6 +1745,8 @@ function bindSettings() {
   bindGlobalKey($('#s-toggle'), 'toggle_hotkey', 'hotkey');
   $('#s-toggle-clear').onclick = async e => { e.preventDefault(); await setConfig({ toggle_hotkey: '' }); fillSettings(); };
   $('#s-keys-reset').onclick = async e => { e.preventDefault(); await setConfig({ editor_keys: {} }); fillSettings(); };
+  $('#s-tr-export').onclick = e => { e.preventDefault(); openTransferExport(); };
+  $('#s-tr-import').onclick = e => { e.preventDefault(); openTransferImport(); };
 }
 
 // Raccourci global (fonctionne en jeu) : une combinaison se terminant par une vraie touche.
@@ -1838,6 +1840,98 @@ function captureEditorKey(btn, id) {
   setTimeout(() => window.addEventListener('pointerdown', onClick, true), 0);
 }
 
+// ─────────────────────── Changer de PC : export / import ───────────────────────
+const fmtBytes = b => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} Go` : `${Math.max(0, Math.round(b / 1e6))} Mo`).replace('.', ',');
+const plural = (n, one, many) => `${n} ${n > 1 ? many : one}`;
+function profilesNote(voices, presets) {
+  const parts = ['raccourcis, pistes, sous-titres'];
+  if (voices) parts.push(plural(voices, 'voix mémorisée', 'voix mémorisées'));
+  if (presets) parts.push(plural(presets, 'style de texte', 'styles de texte'));
+  return parts.join(', ');
+}
+function bindModal(id) {
+  $(id).onclick = e => { if (e.target === $(id) || e.target.closest('[data-close]')) $(id).hidden = true; };
+}
+bindModal('#tr-export');
+bindModal('#tr-import');
+
+async function runTransfer(title, job) {
+  $('#export-title').textContent = title;
+  $('#export-bar').style.width = '0%';
+  $('#exporting').hidden = false;
+  try { return await job(); } finally { $('#exporting').hidden = true; }
+}
+
+async function openTransferExport() {
+  let plan;
+  try { plan = await invoke('transfer_plan'); } catch (e) { fail(e); return; }
+  $('#tr-x-settings-note').textContent = profilesNote(plan.voice_profiles, plan.text_presets);
+  $('#tr-x-clips-note').textContent = plan.clips
+    ? `${plural(plan.clips, 'clip', 'clips')}${plan.edited ? ` dont ${plan.edited} monté${plan.edited > 1 ? 's' : ''}` : ''}, ${fmtBytes(plan.clips_bytes)}`
+    : 'aucun clip';
+  $('#tr-x-clips').checked = plan.clips > 0;
+  $('#tr-x-extra-row').hidden = !plan.extra_clips;
+  $('#tr-x-extra-note').textContent = `SteelSeries, OBS… : ${plural(plan.extra_clips, 'clip', 'clips')}, ${fmtBytes(plan.extra_bytes)}`;
+  $('#tr-x-extra').checked = false;
+  const paint = () => {
+    $('#tr-x-extra').disabled = !$('#tr-x-clips').checked;
+    $('#tr-x-go').disabled = !$('#tr-x-settings').checked && !$('#tr-x-clips').checked;
+  };
+  $('#tr-x-settings').onchange = paint;
+  $('#tr-x-clips').onchange = paint;
+  paint();
+  $('#tr-export').hidden = false;
+  $('#tr-x-go').onclick = async () => {
+    const opts = { settings: $('#tr-x-settings').checked, clips: $('#tr-x-clips').checked, extra_clips: $('#tr-x-clips').checked && $('#tr-x-extra').checked };
+    const day = new Date().toISOString().slice(0, 10);
+    const dest = await dialog.save({ defaultPath: `Clipo-export-${day}.zip`, filters: [{ name: 'Archive Clipo', extensions: ['zip'] }] });
+    if (!dest) return;
+    $('#tr-export').hidden = true;
+    try {
+      const m = await runTransfer('Export vers un autre PC…', () => invoke('export_transfer', { dest, opts }));
+      const what = [m.settings ? 'réglages' : null, m.clips.length ? plural(m.clips.length, 'clip', 'clips') : null].filter(Boolean).join(' et ');
+      toast(`Export terminé : ${what} (${fmtBytes(m.total_bytes)}).`, { action: { label: 'Afficher', run: () => invoke('reveal', { path: dest }) } });
+    } catch (e) { fail(e); }
+  };
+}
+
+async function openTransferImport() {
+  const path = await dialog.open({ multiple: false, filters: [{ name: 'Archive Clipo', extensions: ['zip'] }] });
+  if (!path) return;
+  let m;
+  try { m = await invoke('inspect_transfer', { path }); } catch (e) { fail(e); return; }
+  const edited = m.clips.filter(c => c.edited).length;
+  const bytes = m.clips.reduce((a, c) => a + c.size, 0);
+  $('#tr-i-from').textContent = `Archive du ${m.created}${m.app_version ? ` (Clipo ${m.app_version})` : ''}.`;
+  $('#tr-i-settings-row').hidden = !m.settings;
+  $('#tr-i-settings').checked = m.settings;
+  $('#tr-i-settings-note').textContent = profilesNote(m.voice_profiles, m.text_presets);
+  $('#tr-i-clips-row').hidden = !m.clips.length;
+  $('#tr-i-clips').checked = m.clips.length > 0;
+  $('#tr-i-clips-note').textContent = `${plural(m.clips.length, 'clip', 'clips')}${edited ? ` dont ${edited} monté${edited > 1 ? 's' : ''}` : ''}, ${fmtBytes(bytes)}`;
+  const paint = () => { $('#tr-i-go').disabled = !$('#tr-i-settings').checked && !$('#tr-i-clips').checked; };
+  $('#tr-i-settings').onchange = paint;
+  $('#tr-i-clips').onchange = paint;
+  paint();
+  $('#tr-import').hidden = false;
+  $('#tr-i-go').onclick = async () => {
+    const opts = { settings: $('#tr-i-settings').checked, clips: $('#tr-i-clips').checked };
+    $('#tr-import').hidden = true;
+    try {
+      const r = await runTransfer('Import en cours…', () => invoke('import_transfer', { path, opts }));
+      const parts = [];
+      if (r.settings) parts.push('réglages appliqués');
+      if (r.clips_added) parts.push(`${plural(r.clips_added, 'clip ajouté', 'clips ajoutés')}`);
+      if (r.clips_skipped) parts.push(`${r.clips_skipped} déjà présent${r.clips_skipped > 1 ? 's' : ''}`);
+      toast(`Import terminé : ${parts.join(', ') || 'rien à importer'}.`);
+    } catch (e) { fail(e); }
+    cfg = await invoke('get_config');
+    if (!$('#settings').hidden) fillSettings();
+    refreshStatus();
+    refreshLibrary();
+  };
+}
+
 // ───────────────────────────── Démarrage ─────────────────────────────
 // ── Mise à jour : annoncée par un bandeau ; rien n'est installé sans clic.
 let pendingUpdate = null;
@@ -1920,5 +2014,6 @@ async function init() {
   });
   invoke('get_update').then(u => u && showUpdate(u)).catch(() => {});
   listen('export-progress', e => { $('#export-bar').style.width = `${Math.round(e.payload * 100)}%`; });
+  listen('transfer-progress', e => { $('#export-bar').style.width = `${Math.round(e.payload * 100)}%`; });
 }
 init();

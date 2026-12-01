@@ -167,6 +167,10 @@
         <select id="s-monitor"><option value="0">Principal</option><option value="1">Écran 2</option><option value="2">Écran 3</option></select></label>
       <label class="row"><span>Afficher le curseur</span><input type="checkbox" id="s-cursor"></label>
 
+      <h3>Changer de PC</h3>
+      <div class="row"><span>Exporter <small>réglages, raccourcis, voix mémorisées, styles, clips et montages dans un seul fichier .zip</small></span><button id="s-tr-export" class="btn">Exporter…</button></div>
+      <div class="row"><span>Importer <small>reprendre une archive exportée sur un autre PC</small></span><button id="s-tr-import" class="btn">Importer…</button></div>
+
       <h3>Application</h3>
       <label class="row"><span>Lancer avec Windows <small>réduit dans la zone de notification</small></span><input type="checkbox" id="s-autostart"></label>
       <label class="row"><span>Décalage du son <small id="s-offset-val"></small></span><input type="range" id="s-offset" min="-300" max="300" step="10"></label>
@@ -174,6 +178,34 @@
       <div class="row"><span>Diagnostic <small>journal de la capture, à copier en cas de souci</small></span><button id="s-diag" class="btn">Ouvrir</button></div>
       <p class="note" id="s-encoder"></p>
     </div>
+  </div>
+</div>
+
+<!-- Transfert vers un autre PC : export -->
+<div id="tr-export" class="modal" hidden>
+  <div class="sheet small">
+    <h2>Exporter vers un autre PC</h2>
+    <div class="checks">
+      <label><input type="checkbox" id="tr-x-settings" checked><span>Réglages et profils <small class="note" id="tr-x-settings-note"></small></span></label>
+      <label><input type="checkbox" id="tr-x-clips" checked><span>Clips et montages <small class="note" id="tr-x-clips-note"></small></span></label>
+      <label id="tr-x-extra-row"><input type="checkbox" id="tr-x-extra"><span>Clips des autres dossiers <small class="note" id="tr-x-extra-note"></small></span></label>
+    </div>
+    <p class="note">Un seul fichier .zip, à copier sur l'autre PC (clé USB, disque, cloud) puis à ouvrir avec Réglages → Importer.</p>
+    <div class="actions-row"><button class="btn" data-close>Annuler</button><button id="tr-x-go" class="btn primary">Exporter…</button></div>
+  </div>
+</div>
+
+<!-- Transfert vers un autre PC : import -->
+<div id="tr-import" class="modal" hidden>
+  <div class="sheet small">
+    <h2>Importer</h2>
+    <p class="note" id="tr-i-from"></p>
+    <div class="checks">
+      <label id="tr-i-settings-row"><input type="checkbox" id="tr-i-settings" checked><span>Réglages et profils <small class="note" id="tr-i-settings-note"></small></span></label>
+      <label id="tr-i-clips-row"><input type="checkbox" id="tr-i-clips" checked><span>Clips et montages <small class="note" id="tr-i-clips-note"></small></span></label>
+    </div>
+    <p class="note">Les clips vont dans le dossier des clips de ce PC ; ceux déjà présents ne sont pas dupliqués. Le dossier des clips, l'écran et le micro de ce PC sont gardés. Les voix et styles de ce PC absents de l'archive sont conservés.</p>
+    <div class="actions-row"><button class="btn" data-close>Annuler</button><button id="tr-i-go" class="btn primary">Importer</button></div>
   </div>
 </div>
 

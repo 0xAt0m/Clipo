@@ -152,6 +152,24 @@ existantes ne pourront plus accepter de mise à jour.
 Deux notes brèves, la seconde un ton plus haut. Réglages → Clip permet de le couper ou de le
 remplacer par n'importe quel fichier `.wav`.
 
+### Changer de PC
+
+Réglages → **Changer de PC** :
+
+1. Sur l'ancien PC, **Exporter…** : cocher « Réglages et profils » (raccourcis, pistes,
+   sous-titres, voix mémorisées, styles de texte, son de confirmation) et/ou « Clips et
+   montages » (vidéos, projets de montage, images et vidéos insérées), puis choisir où
+   enregistrer le fichier `.zip`. Les clips des dossiers supplémentaires (SteelSeries, OBS…)
+   sont facultatifs.
+2. Copier ce fichier sur le nouveau PC (clé USB, disque, cloud).
+3. Sur le nouveau PC, **Importer…** et choisir le fichier.
+
+Les clips arrivent dans le dossier des clips du nouveau PC, avec leur date d'origine ; un clip
+déjà présent n'est pas dupliqué (l'import peut être relancé sans risque). Les chemins écrits
+dans les montages sont adaptés. Le dossier des clips, l'écran et le micro du nouveau PC sont
+gardés (le micro de l'archive est repris s'il existe ici) ; les voix et styles déjà
+présents sur le nouveau PC sont conservés.
+
 ### En cas de problème de capture
 
 Si la pastille devient orange, cliquez dessus : le diagnostic affiche le journal, à copier.
