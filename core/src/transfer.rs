@@ -240,6 +240,18 @@ struct Pending {
     size: u64,
 }
 
+/// Chemin libre pour une archive datée dans `dir` (« Clipo-export-2026-12-01.zip »).
+pub fn export_path(dir: &Path) -> PathBuf {
+    let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let mut out = dir.join(format!("Clipo-export-{day}.zip"));
+    let mut k = 2;
+    while out.exists() {
+        out = dir.join(format!("Clipo-export-{day} ({k}).zip"));
+        k += 1;
+    }
+    out
+}
+
 /// Crée l'archive `dest`. `progress` reçoit l'avancement entre 0 et 1.
 pub fn export(cfg: &Config, opts: &ExportOptions, app_version: &str, dest: &Path, progress: &dyn Fn(f64)) -> Result<Manifest, String> {
     if !opts.settings && !opts.clips {

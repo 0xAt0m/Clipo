@@ -708,14 +708,23 @@ fn transfer_plan(state: State<AppState>) -> transfer::ExportPlan {
     transfer::plan(&cfg)
 }
 
-/// Crée l'archive de transfert ; progression par l'événement « transfer-progress ».
+#[derive(serde::Serialize)]
+struct ExportDone {
+    path: String,
+    manifest: transfer::Manifest,
+}
+
+/// Crée l'archive de transfert dans le dossier `dir` (nom daté, jamais un fichier existant) ;
+/// progression par l'événement « transfer-progress ».
 #[tauri::command(async)]
-fn export_transfer(app: AppHandle, state: State<AppState>, dest: String, opts: transfer::ExportOptions) -> Result<transfer::Manifest, String> {
+fn export_transfer(app: AppHandle, state: State<AppState>, dir: String, opts: transfer::ExportOptions) -> Result<ExportDone, String> {
     let cfg = state.engine.lock().unwrap().cfg.clone();
     let version = app.package_info().version.to_string();
-    transfer::export(&cfg, &opts, &version, Path::new(&dest), &|p| {
+    let dest = transfer::export_path(Path::new(&dir));
+    let manifest = transfer::export(&cfg, &opts, &version, &dest, &|p| {
         let _ = app.emit("transfer-progress", p);
-    })
+    })?;
+    Ok(ExportDone { path: dest.to_string_lossy().into_owned(), manifest })
 }
 
 #[tauri::command(async)]
