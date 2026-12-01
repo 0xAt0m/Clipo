@@ -565,7 +565,9 @@ function restore(from, to) {
   if (!prev) return;
   to.push(JSON.stringify(ed.project));
   ed.project = JSON.parse(prev);
-  ed.sel = null;
+  // Le panneau des sous-titres reste ouvert (et se redessine avec le projet rétabli).
+  ed.sel = ed.sel?.type === 'subs' && ed.project.subs ? { type: 'subs' } : null;
+  $('#inspector').dataset.id = '';
   changed();
   seek(Math.min(ed.T, total()));
 }

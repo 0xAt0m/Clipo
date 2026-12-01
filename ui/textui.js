@@ -801,9 +801,16 @@ async function assignProfile(S, i, pid, edit) {
   if (!p || !t) return;
   const other = S.tracks.findIndex((x, j) => j !== i && x.profile === pid);
   if (other >= 0) {
-    // Ce profil a déjà une voix dans le clip : les deux voix n'en font qu'une.
-    edit(() => mergeVoice(i, other), true);
-    toast(`Voix fusionnée avec « ${p.name} ».`);
+    // Ce profil est déjà sur une autre voix du clip (profils inversés) : les deux
+    // voix échangent leur profil, sans rien fusionner. Pour fusionner, « = … ».
+    const o = S.tracks[other];
+    const mine = profileById(t.profile);
+    edit(() => {
+      Object.assign(t, { profile: p.id, name: p.name, color: p.color, key: p.me ? t.key : `profil:${p.id}` });
+      if (mine) Object.assign(o, { profile: mine.id, name: mine.name, color: mine.color, key: mine.me ? o.key : `profil:${mine.id}` });
+      else Object.assign(o, { profile: undefined, name: unknownName(S), color: freeColor(S), key: `${o.key}~${Date.now().toString(36)}` });
+    }, true);
+    toast(mine ? `Profils échangés : « ${p.name} » et « ${mine.name} ». Ctrl+Z pour annuler.` : `Cette voix est maintenant « ${p.name} », l'autre redevient « ${o.name} ». Ctrl+Z pour annuler.`);
     return;
   }
   edit(() => { Object.assign(t, { profile: p.id, name: p.name, color: p.color, key: p.me ? t.key : `profil:${p.id}` }); }, true);
@@ -812,6 +819,142 @@ async function assignProfile(S, i, pid, edit) {
     if (ok) return;
   }
   toast(`Cette voix est maintenant « ${p.name} ».`);
+}
+
+// Nom « Ami N » libre et couleur pas encore prise dans le clip.
+function unknownName(S) {
+  let n = 1;
+  while (S.tracks.some(t => t.name === `Ami ${n}`)) n++;
+  return `Ami ${n}`;
+}
+function freeColor(S) {
+  const used = new Set(S.tracks.map(t => t.color));
+  return SPEAKER_COLORS.find(c => !used.has(c)) || SPEAKER_COLORS[S.tracks.length % SPEAKER_COLORS.length];
+}
+
+// Voix d'une ligne choisie dans son menu : une voix du clip (index), « new » (nouvelle
+// voix « Ami N ») ou « p:id » (voix mémorisée, ajoutée au clip si elle n'y est pas).
+function voiceForLine(S, value) {
+  if (value === 'new') {
+    S.tracks.push({ key: `manuel#${freshId()}`, name: unknownName(S), color: freeColor(S) });
+    return S.tracks.length - 1;
+  }
+  if (value.startsWith('p:')) {
+    const p = profileById(value.slice(2));
+    const j = S.tracks.findIndex(t => t.profile === value.slice(2));
+    if (j >= 0 || !p) return Math.max(j, 0);
+    S.tracks.push({ key: `profil:${p.id}`, profile: p.id, name: p.name, color: p.color, ...(p.me ? { me: true } : {}) });
+    return S.tracks.length - 1;
+  }
+  return Number(value);
+}
+
+const freshId = () => Date.now().toString(36) + uid();
+
+// Passage d'une ligne (mots `from` à `to` exclu, toute la ligne par défaut) attribué à
+// la voix `k` : la ligne est coupée en deux ou trois si besoin. Renvoie la ligne de `k`.
+function setLineVoice(S, gp, k, from = 0, to = gp.words.length) {
+  const n = gp.words.length;
+  from = Math.max(0, Math.min(from, n));
+  to = Math.max(from, Math.min(to, n));
+  if (to === from) { from = 0; to = n; }
+  const old = gp.spk || 0;
+  const parts = [[0, from, old], [from, to, k], [to, n, old]].filter(([a, b]) => b > a);
+  const out = parts.map(([a, b, spk], i) => {
+    const ws = gp.words.slice(a, b).map(w => ('spk' in w ? { ...w, spk } : w));
+    return {
+      ...gp, id: i === 0 ? gp.id : freshId(), spk, words: ws,
+      start: a === 0 ? gp.start : ws[0].start,
+      end: b === n ? gp.end : ws[ws.length - 1].end,
+    };
+  });
+  const at = S.groups.indexOf(gp);
+  if (at < 0) return gp;
+  S.groups.splice(at, 1, ...out);
+  return out.find(g => g.spk === k && g.words.length === to - from) || out[0];
+}
+
+// Attribue une ligne (ou les mots sélectionnés) à une voix du clip, mémorisée ou nouvelle.
+function pickLineVoice(gp, value, from, to) {
+  const S = ed.project.subs;
+  // Après une annulation, le projet est rechargé : on retrouve la ligne par son id.
+  gp = S?.groups.find(g => g.id === gp.id);
+  if (!gp) return;
+  const before = S.tracks.length;
+  snapshot();
+  const k = voiceForLine(S, value);
+  const part = from != null && (from > 0 || to < gp.words.length);
+  const g = setLineVoice(S, gp, k, from, to);
+  ed.subLine = g.id;
+  if (ed.sel?.type !== 'subs') ed.sel = { type: 'subs' };
+  $('#inspector').dataset.id = '';
+  changed();
+  const t = S.tracks[k];
+  if (S.tracks.length > before && !t.profile) {
+    // Nouvelle voix : on peut la nommer tout de suite.
+    const nm = document.querySelector(`#insp-body .voice:nth-child(${k + 1}) input[type=text]`);
+    nm?.focus();
+    nm?.select();
+    toast(`${part ? 'Passage attribué' : 'Ligne attribuée'} à une nouvelle voix : donne-lui un prénom (★ pour la mémoriser). Ctrl+Z pour annuler.`);
+  } else {
+    toast(`${part ? 'Passage attribué' : 'Ligne attribuée'} à « ${t.name} ». Ctrl+Z pour annuler.`);
+  }
+}
+
+// Mots d'une ligne couverts par la sélection du champ texte (toute la ligne sans sélection).
+function selectedWords(gp, inp) {
+  if (!inp || inp.selectionStart == null || inp.selectionStart === inp.selectionEnd) return [0, gp.words.length];
+  if (inp.value !== gp.words.map(w => w.text).join(' ')) return [0, gp.words.length];
+  const a = inp.selectionStart, b = inp.selectionEnd;
+  let pos = 0, from = -1, to = -1;
+  gp.words.forEach((w, i) => {
+    const s = pos, e = pos + w.text.length;
+    if (e > a && s < b) { if (from < 0) from = i; to = i + 1; }
+    pos = e + 1;
+  });
+  return from < 0 ? [0, gp.words.length] : [from, to];
+}
+
+// Menu « Attribuer à… » (clic droit sur un sous-titre) : voix du clip, voix mémorisées
+// absentes du clip, nouvelle voix.
+function voiceMenu(ev, title, cur, onPick, opts = {}) {
+  ev.preventDefault();
+  ev.stopPropagation();
+  const S = ed.project.subs;
+  document.querySelector('.vmenu')?.remove();
+  const m = el('div', 'vmenu');
+  m.append(el('div', 'vmhead', title));
+  const item = (label, color, value, on) => {
+    const b = el('button', 'vmitem' + (on ? ' on' : ''));
+    const d = el('i');
+    if (color) d.style.background = color;
+    b.append(d, el('span', null, label));
+    b.onclick = () => { close(); onPick(value); };
+    m.append(b);
+  };
+  if (!opts.noTracks) S.tracks.forEach((t, j) => item(t.name, t.color, String(j), j === cur));
+  const absent = voiceProfiles().filter(p => !S.tracks.some(t => t.profile === p.id));
+  if (absent.length) {
+    m.append(el('div', 'vmsep', 'Voix mémorisées'));
+    absent.forEach(p => item(p.name, p.color, 'p:' + p.id));
+  }
+  m.append(el('div', 'vmsep'));
+  item('+ Nouvelle voix', null, 'new');
+  document.body.append(m);
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.max(4, Math.min(ev.clientX, innerWidth - r.width - 4)) + 'px';
+  m.style.top = Math.max(4, Math.min(ev.clientY, innerHeight - r.height - 4)) + 'px';
+  const away = e => { if (!m.contains(e.target)) close(); };
+  const key = e => { if (e.key === 'Escape') close(); };
+  function close() {
+    m.remove();
+    document.removeEventListener('pointerdown', away, true);
+    document.removeEventListener('keydown', key, true);
+  }
+  setTimeout(() => {
+    document.addEventListener('pointerdown', away, true);
+    document.addEventListener('keydown', key, true);
+  });
 }
 
 // « Cette voix est la même que… » : la voix `from` rejoint `to` et disparaît de la liste.
@@ -972,9 +1115,34 @@ function subsInspector(body) {
         profs.forEach(p => g2.append(new Option(`→ ${p.name}`, `p:${p.id}`)));
         mg.append(g2);
       }
+      const micro = t.me || /micro|^mic/i.test(t.key || '');
+      const lines = S.groups.filter(g => (g.spk || 0) === i).length;
+      const g3 = el('optgroup'); g3.label = 'Cette voix';
+      if (t.profile && !micro) g3.append(new Option(`✕ Ce n'est pas ${t.name} (retirer le profil)`, 'unlink'));
+      if (!lines && S.tracks.length > 1) g3.append(new Option('🗑 Supprimer cette voix (aucune ligne)', 'drop'));
+      if (g3.children.length) mg.append(g3);
       mg.disabled = mg.options.length < 2;
       mg.onchange = async () => {
         if (mg.value === '') return;
+        if (mg.value === 'unlink') {
+          const was = t.name;
+          edit(() => { Object.assign(t, { profile: undefined, name: unknownName(S), color: freeColor(S), key: `${t.key}~${freshId()}` }); }, true);
+          toast(`Ce n'est plus « ${was} ». Ctrl+Z pour annuler.`);
+          $('#inspector').dataset.id = '';
+          renderInspector();
+          return;
+        }
+        if (mg.value === 'drop') {
+          edit(() => {
+            S.tracks.splice(i, 1);
+            for (const g of S.groups) {
+              if ((g.spk || 0) > i) { g.spk -= 1; for (const w of g.words) if ('spk' in w) w.spk = g.spk; }
+            }
+          }, true);
+          $('#inspector').dataset.id = '';
+          renderInspector();
+          return;
+        }
         if (mg.value.startsWith('p:')) {
           await assignProfile(S, i, mg.value.slice(2), edit);
           $('#inspector').dataset.id = '';
@@ -991,6 +1159,15 @@ function subsInspector(body) {
       v.append(r);
     });
     body.append(v);
+    const addV = el('button', 'btn small', '+ Ajouter une voix');
+    addV.title = 'Une voix que la détection n\'a pas trouvée : attribue-lui ensuite ses lignes (clic droit sur un sous-titre)';
+    addV.onclick = ev => voiceMenu(ev, 'Ajouter au clip…', -1, val => {
+      edit(() => voiceForLine(S, val), true);
+      $('#inspector').dataset.id = '';
+      renderInspector();
+      if (val === 'new') { const nm = document.querySelector(`#insp-body .voice:nth-child(${S.tracks.length}) input[type=text]`); nm?.focus(); nm?.select(); }
+    }, { noTracks: true });
+    body.append(addV);
   }
 
   const fw = el('label', 'field');
@@ -1030,19 +1207,28 @@ function subsInspector(body) {
       tb.title = 'Aller à cette ligne';
       tb.style.setProperty('--c', S.tracks?.[gp.spk || 0]?.color || '#888');
       tb.onclick = () => { const t = srcToMontage(gp.start); if (t != null) seek(t + 0.01); else toast('Cette ligne tombe dans une partie retirée.'); };
-      const multi = (S.tracks?.length || 0) > 1;
+      const multi = (S.tracks?.length || 0) > 0;
       const sp = el('select', 'spk');
       if (multi) {
         sp.title = 'Voix de cette ligne';
         S.tracks.forEach((t, j) => sp.append(new Option(t.name, j)));
+        const absent = voiceProfiles().filter(p => !S.tracks.some(t => t.profile === p.id));
+        if (absent.length) {
+          const g = el('optgroup'); g.label = 'Voix mémorisée';
+          absent.forEach(p => g.append(new Option(`→ ${p.name}`, `p:${p.id}`)));
+          sp.append(g);
+        }
+        sp.append(new Option('+ Nouvelle voix', 'new'));
         sp.value = gp.spk || 0;
         sp.onchange = () => {
+          const added = !/^\d+$/.test(sp.value);
           edit(() => {
-            gp.spk = Number(sp.value);
+            gp.spk = voiceForLine(S, sp.value);
             for (const w of gp.words) if ('spk' in w) w.spk = gp.spk;
             if (gp.manual) gp.words = retimeManual(gp, gp.words.map(w => w.text).join(' ')) || gp.words;
           }, true);
           tb.style.setProperty('--c', S.tracks[gp.spk]?.color || '#888');
+          if (added) { lastSpk = gp.spk; $('#inspector').dataset.id = ''; renderInspector(); }
         };
       }
       const inp = el('input');
@@ -1064,6 +1250,13 @@ function subsInspector(body) {
       const x = el('button', 'ico', '✕');
       x.title = 'Supprimer la ligne';
       x.onclick = () => { edit(() => { S.groups = S.groups.filter(g => g !== gp); }, true); fillLines(); };
+      r.oncontextmenu = ev => {
+        const [from, to] = ev.target === inp ? selectedWords(gp, inp) : [0, gp.words.length];
+        const part = from > 0 || to < gp.words.length;
+        voiceMenu(ev, part ? `« ${gp.words.slice(from, to).map(w => w.text).join(' ')} » est dit par…` : 'Cette ligne est dite par…', part ? -1 : gp.spk || 0,
+          v => pickLineVoice(gp, v, from, to));
+      };
+      if (!r.title) r.title = 'Clic droit : attribuer la ligne (ou les mots sélectionnés) à une voix';
       if (multi) { r.classList.add('multi'); r.append(tb, sp, inp, x); }
       else r.append(tb, inp, x);
       list.append(r);
@@ -1081,7 +1274,7 @@ function subsInspector(body) {
     const inp = list.querySelector(`input[data-id="${gp.id}"]`);
     if (inp) { inp.scrollIntoView({ block: 'nearest' }); inp.focus(); inp.select(); }
   };
-  list.addEventListener('change', e => { if (e.target.classList?.contains('spk')) lastSpk = Number(e.target.value); });
+  list.addEventListener('change', e => { if (e.target.classList?.contains('spk') && /^\d+$/.test(e.target.value)) lastSpk = Number(e.target.value); });
   lines.append(add);
 
   // Durée de la ligne en cours : début et fin, au dixième de seconde.
@@ -1187,7 +1380,12 @@ function renderSubsRow(L, pct) {
     b.style.width = pct(Math.max(0.05, x1 - x0));
     b.style.setProperty('--c', S.tracks?.[gp.spk || 0]?.color || '#7c4dff');
     if (S.tracks?.[gp.spk || 0]?.off) b.style.opacity = 0.3;
-    b.title = gp.words.map(w => w.text).join(' ') + ' · glisser pour déplacer, tirer un bord pour la durée';
+    b.title = gp.words.map(w => w.text).join(' ') + ' · glisser pour déplacer, tirer un bord pour la durée, clic droit pour changer de voix';
+    b.oncontextmenu = ev => {
+      ed.subLine = gp.id;
+      if (ed.sel?.type !== 'subs') select({ type: 'subs' });
+      voiceMenu(ev, 'Cette ligne est dite par…', gp.spk || 0, v => pickLineVoice(gp, v));
+    };
     if (gp.id === ed.subLine && ed.sel?.type === 'subs') b.classList.add('cur');
     const gl = el('div', 'grip l'), gr = el('div', 'grip');
     b.append(gl, gr);
@@ -1224,7 +1422,15 @@ function renderSubsRow(L, pct) {
 // Glisser les sous-titres sur l'image pour les placer.
 function bindSubsHit() {
   const hit = $('#subs-hit');
+  hit.oncontextmenu = e => {
+    const gp = subLineAt();
+    if (!gp) return;
+    select({ type: 'subs' });
+    ed.subLine = gp.id;
+    voiceMenu(e, `« ${gp.words.map(w => w.text).join(' ')} » est dit par…`, gp.spk || 0, v => pickLineVoice(gp, v));
+  };
   hit.onpointerdown = e => {
+    if (e.button === 2) return;
     if (!ed?.project.subs) return;
     e.stopPropagation();
     select({ type: 'subs' });
@@ -1339,7 +1545,7 @@ function fillVoiceProfiles() {
 function defaultSubStyle() {
   return { ...T.SUB_STYLE, ...(cfg.subtitle_style && typeof cfg.subtitle_style === 'object' ? cfg.subtitle_style : BUILTIN_PRESETS[2].style) };
 }
-function paintSubPreview() {
+function paintSubPreview(guides) {
   const c = $('#s-sub-preview');
   if (!c) return;
   const g = c.getContext('2d');
@@ -1353,6 +1559,17 @@ function paintSubPreview() {
   const lay = subLayout();
   const sub = { x: lay.x, y: lay.y, style: defaultSubStyle(), speakers: [{ name: me?.name || 'Toi', color: me?.color || null }], groups: [{ spk: 0, start: 0, end: 1.2, words }] };
   T.drawSubtitles(g, W, H, sub, 0.5);
+  if (guides) {
+    g.save();
+    g.strokeStyle = 'rgba(255,255,255,.35)';
+    g.setLineDash([8, 8]);
+    g.lineWidth = 2;
+    g.beginPath();
+    if (lay.x === 0.5) { g.moveTo(W / 2, 0); g.lineTo(W / 2, H); }
+    if (lay.y === 0.5) { g.moveTo(0, H / 2); g.lineTo(W, H / 2); }
+    g.stroke();
+    g.restore();
+  }
 }
 function fillDefaultSubStyle() {
   const wrap = $('#s-sub-style .stwrap');
@@ -1365,21 +1582,51 @@ function fillDefaultSubStyle() {
   };
   // Position et mots par groupe.
   const lay = subLayout();
-  const prow = el('label', 'field inline');
-  const psel = el('select');
-  for (const [id, label, y] of POSITIONS) psel.append(new Option(label, id));
-  const near = POSITIONS.find(q => Math.abs(q[2] - lay.y) < 0.03 && Math.abs(lay.x - 0.5) < 0.02);
-  if (!near) psel.append(new Option(`Personnalisée (${Math.round(lay.x * 100)} %, ${Math.round(lay.y * 100)} %)`, 'custom'));
-  psel.value = near ? near[0] : 'custom';
-  psel.onchange = () => { const q = POSITIONS.find(x => x[0] === psel.value); if (q) saveLayout({ x: 0.5, y: q[2] }); };
-  prow.append(el('span', null, 'Position'), psel);
+  // Position : glisser l'exemple sur l'aperçu, boutons pour centrer exactement,
+  // flèches (1 %) pour affiner.
+  const prow = el('div', 'subpos');
+  const pval = el('small', 'posval');
+  const showPos = () => { const l = subLayout(); pval.textContent = `${Math.round(l.x * 100)} % · ${Math.round(l.y * 100)} %`; };
+  const posBtn = (label, title, fn) => { const bt = el('button', 'btn small', label); bt.type = 'button'; bt.title = title; bt.onclick = () => { saveLayout(fn(subLayout())); showPos(); }; return bt; };
+  prow.append(el('span', null, 'Position'));
+  for (const [id, label, y] of POSITIONS) prow.append(posBtn(label, `Centré, ${Math.round(y * 100)} % de la hauteur`, () => ({ x: 0.5, y })));
+  prow.append(
+    posBtn('↔ Centrer', 'Centrer horizontalement', () => ({ x: 0.5 })),
+    posBtn('↕ Centrer', 'Centrer verticalement (milieu exact de l\'image)', () => ({ y: 0.5 })),
+    posBtn('↑', 'Monter de 1 %', l => ({ y: clamp(l.y - 0.01, 0.03, 0.97) })),
+    posBtn('↓', 'Descendre de 1 %', l => ({ y: clamp(l.y + 0.01, 0.03, 0.97) })),
+    pval,
+  );
+  showPos();
+  const cv = $('#s-sub-preview');
+  cv.title = 'Glisse l\'exemple pour placer les sous-titres (aimanté au centre ; Maj pour le désactiver)';
+  cv.onpointerdown = e => {
+    const r = cv.getBoundingClientRect();
+    const l0 = subLayout(), x0 = e.clientX, y0 = e.clientY;
+    cv.setPointerCapture(e.pointerId);
+    let last = null;
+    cv.onpointermove = ev => {
+      let x = clamp(l0.x + (ev.clientX - x0) / r.width, 0.05, 0.95);
+      let y = clamp(l0.y + (ev.clientY - y0) / r.height, 0.03, 0.97);
+      if (!ev.shiftKey) { if (Math.abs(x - 0.5) < 0.015) x = 0.5; if (Math.abs(y - 0.5) < 0.015) y = 0.5; }
+      last = { x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000 };
+      cfg.subtitle_layout = { ...subLayout(), ...last };
+      paintSubPreview(true);
+      showPos();
+    };
+    cv.onpointerup = () => {
+      cv.onpointermove = cv.onpointerup = null;
+      if (last) saveLayout(last);
+      paintSubPreview();
+    };
+  };
   const wrow = el('label', 'field');
   const wl = el('span', null, `Mots par groupe : ${lay.maxWords}`);
   const wr = el('input'); wr.type = 'range'; wr.min = 2; wr.max = 5; wr.step = 1; wr.value = lay.maxWords;
   wr.oninput = () => { wl.textContent = `Mots par groupe : ${wr.value}`; };
   wr.onchange = () => saveLayout({ maxWords: Number(wr.value) });
   wrow.append(wl, wr);
-  wrap.append(prow, wrow, el('p', 'note', 'Astuce : dans l\'éditeur, place et règle les sous-titres d\'un clip puis clique sur « Par défaut », ou enregistre-les comme style (la position est gardée) et choisis-le ici.'));
+  wrap.append(prow, wrow, el('p', 'note', 'Astuce : glisse l\'exemple sur l\'aperçu pour le placer où tu veux. Dans l\'éditeur, place et règle les sous-titres d\'un clip puis clique sur « Par défaut », ou enregistre-les comme style (la position est gardée) et choisis-le ici.'));
   styleEditor(wrap, defaultSubStyle, (patch, final) => {
     if (!patch) return;
     cfg.subtitle_style = { ...defaultSubStyle(), ...patch };
