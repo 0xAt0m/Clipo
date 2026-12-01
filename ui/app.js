@@ -62,6 +62,7 @@ function comboOf(e) {
 const EDITOR_ACTIONS = [
   ['play', 'Lecture / pause', 'Space'],
   ['split', 'Couper à la tête de lecture', 'S'],
+  ['join', 'Refusionner des morceaux coupés (Ctrl+clic pour en choisir plusieurs)', 'F'],
   ['delete', 'Supprimer la sélection', 'C'],
   ['undo', 'Annuler', 'Ctrl+Z'],
   ['redo', 'Rétablir', 'Ctrl+Y'],
@@ -565,7 +566,9 @@ function restore(from, to) {
   if (!prev) return;
   to.push(JSON.stringify(ed.project));
   ed.project = JSON.parse(prev);
-  ed.sel = null;
+  // Le panneau des sous-titres reste ouvert (et se redessine avec le projet rétabli).
+  ed.sel = ed.sel?.type === 'subs' && ed.project.subs ? { type: 'subs' } : null;
+  $('#inspector').dataset.id = '';
   changed();
   seek(Math.min(ed.T, total()));
 }
@@ -591,6 +594,52 @@ function doSplit() {
   seek(ed.T);
 }
 
+// Deux morceaux qui se suivent sans partie retirée entre eux (une simple coupe).
+const joinable = (a, b) => !!a && !!b && (a.src || null) === (b.src || null) && (a.blk || null) === (b.blk || null) && Math.abs(a.end - b.start) < 0.02;
+const selectedPieces = () => (ed.sel?.type === 'piece' ? new Set(ed.sel.ids || [ed.sel.id]) : new Set());
+
+// Refusionne : les morceaux choisis (Ctrl+clic) qui se suivent ; un seul morceau choisi,
+// avec son voisin ; sans choix, la coupe sous la tête de lecture.
+function doJoin() {
+  const ps = ed.project.pieces;
+  const sel = selectedPieces();
+  const pairs = [];
+  for (let i = 0; i + 1 < ps.length; i++) {
+    if (!joinable(ps[i], ps[i + 1])) continue;
+    const a = sel.has(ps[i].id), b = sel.has(ps[i + 1].id);
+    if (sel.size > 1 ? a && b : false) pairs.push(i);
+  }
+  if (!pairs.length && sel.size === 1) {
+    const i = ps.findIndex(p => sel.has(p.id));
+    if (joinable(ps[i], ps[i + 1])) pairs.push(i);
+    else if (i > 0 && joinable(ps[i - 1], ps[i])) pairs.push(i - 1);
+  }
+  if (!pairs.length && !sel.size) {
+    for (let i = 0; i + 1 < ps.length; i++) {
+      if (joinable(ps[i], ps[i + 1]) && Math.abs(offsetOf(i + 1) - ed.T) < 0.25) { pairs.push(i); break; }
+    }
+  }
+  if (!pairs.length) {
+    toast(sel.size
+      ? 'Rien à refusionner : choisis des morceaux qui se suivent, sans partie retirée entre eux.'
+      : 'Clique un morceau (Ctrl+clic pour plusieurs) ou place la tête de lecture sur une coupe.');
+    return;
+  }
+  pause();
+  const T = ed.T;
+  let keep = null;
+  mutate(() => {
+    for (const i of pairs.reverse()) {
+      ps[i].end = ps[i + 1].end;
+      ps.splice(i + 1, 1);
+      keep = ps[i].id;
+    }
+    ed.sel = { type: 'piece', id: keep };
+  });
+  seek(Math.min(T, total()));
+  toast(pairs.length > 1 ? `${pairs.length} coupes refusionnées.` : 'Morceaux refusionnés.');
+}
+
 function doDelete() {
   if (!ed.sel) { toast('Cliquez d\'abord un morceau ou un calque.'); return; }
   if (ed.sel.type === 'subs') {
@@ -606,10 +655,12 @@ function doDelete() {
   }
   if (ed.project.pieces.length < 2) { toast('Il doit rester au moins un morceau.'); return; }
   pause();
-  const i = ed.project.pieces.findIndex(p => p.id === ed.sel.id);
+  const ids = selectedPieces();
+  const i = ed.project.pieces.findIndex(p => ids.has(p.id));
   if (i < 0) return;
+  if (ids.size >= ed.project.pieces.length) { toast('Il doit rester au moins un morceau.'); return; }
   const at = offsetOf(i);
-  mutate(() => { ed.project.pieces.splice(i, 1); ed.sel = null; });
+  mutate(() => { ed.project.pieces = ed.project.pieces.filter(p => !ids.has(p.id)); ed.sel = null; });
   seek(Math.min(at, total()));
 }
 
@@ -689,7 +740,7 @@ function renderTimeline() {
     lane.append(g);
   }
   for (const p of ed.project.pieces) {
-    const d = el('div', 'piece' + (p.src ? ' ext' : '') + (ed.sel?.type === 'piece' && ed.sel.id === p.id ? ' sel' : ''), fmt(pieceLen(p)));
+    const d = el('div', 'piece' + (p.src ? ' ext' : '') + (ed.sel?.type === 'piece' && (ed.sel.ids || [ed.sel.id]).includes(p.id) ? ' sel' : ''), fmt(pieceLen(p)));
     const pl = L.place.get(p.id);
     d.style.left = pct(pl.base + p.start);
     d.style.width = pct(pieceLen(p));
@@ -1016,6 +1067,14 @@ $('#timeline').onpointerdown = e => {
   const x = xOf(e);
   const hit = pieceAt(x, L);
   const overPieces = e.target.closest('#tl-pieces');
+  // Ctrl+clic : ajoute ou retire un morceau de la sélection (pour refusionner, F).
+  if ((e.ctrlKey || e.metaKey) && overPieces && hit) {
+    const ids = selectedPieces();
+    if (ids.has(hit.id)) ids.delete(hit.id); else ids.add(hit.id);
+    const list = ed.project.pieces.filter(p => ids.has(p.id)).map(p => p.id);
+    select(list.length ? { type: 'piece', id: list.includes(hit.id) ? hit.id : list[0], ids: list } : null);
+    return;
+  }
   // Panneau des sous-titres ouvert : il reste ouvert et suit la tête de lecture.
   if (ed.sel?.type !== 'subs') select(overPieces && hit ? { type: 'piece', id: hit.id } : null);
   seek(timeOf(x, L));
@@ -1025,6 +1084,7 @@ $('#overlays').onpointerdown = () => ed && ed.sel?.type !== 'subs' && select(nul
 
 $('#play').onclick = () => (ed.playing ? pause() : play());
 $('#t-split').onclick = doSplit;
+$('#t-join').onclick = doJoin;
 $('#t-delete').onclick = doDelete;
 $('#t-undo').onclick = undo;
 $('#t-redo').onclick = redo;
@@ -1225,6 +1285,7 @@ $('#ed-title').onclick = () => {
 const EDITOR_RUN = {
   play: () => (ed.playing ? pause() : play()),
   split: doSplit,
+  join: doJoin,
   delete: doDelete,
   undo,
   redo,
@@ -1282,6 +1343,7 @@ function refreshKeyHints() {
   const tip = (id, label, action) => { $(id).title = `${label} (${prettyKey(k[action])})`; };
   tip('#play', 'Lecture', 'play');
   tip('#t-split', 'Couper à la tête de lecture', 'split');
+  tip('#t-join', 'Refusionner des morceaux coupés (Ctrl+clic pour en choisir plusieurs)', 'join');
   tip('#t-delete', 'Supprimer la sélection', 'delete');
   tip('#t-undo', 'Annuler', 'undo');
   tip('#t-redo', 'Rétablir', 'redo');

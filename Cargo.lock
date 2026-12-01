@@ -529,7 +529,7 @@ dependencies = [
 
 [[package]]
 name = "clipo"
-version = "1.4.1"
+version = "1.4.2"
 dependencies = [
  "base64 0.22.1",
  "clipo-core",
@@ -544,11 +544,12 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
 name = "clipo-core"
-version = "1.4.1"
+version = "1.4.2"
 dependencies = [
  "chrono",
  "dirs 6.0.0",
