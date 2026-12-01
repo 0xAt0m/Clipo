@@ -83,7 +83,8 @@ function openFontPicker(anchor, current, pick) {
 
 // Panneau de style, partagé par les textes et les sous-titres.
 // `get()` rend le style courant ; `apply(patch)` le modifie (annulation gérée par l'appelant).
-// ── Couleur avec pipette : un clic sur l'image de la vidéo prend sa couleur.
+// ── Couleur avec pipette : un clic n'importe où sur l'écran (tous les écrans) prend sa
+// couleur ; sur la vidéo de l'éditeur, c'est la couleur exacte de l'image.
 // (La pipette du sélecteur de Windows ne fonctionne pas dans Clipo.)
 function colorField(value, title, onChange) {
   const box = el('span', 'colorfield');
@@ -93,7 +94,7 @@ function colorField(value, title, onChange) {
   c.onchange = () => onChange(c.value, true);
   const pick = el('button', 'ico pipette');
   pick.type = 'button';
-  pick.title = 'Pipette : cliquer sur la vidéo pour prendre une couleur';
+  pick.title = 'Pipette : cliquer n\'importe où sur l\'écran pour prendre une couleur';
   pick.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>';
   pick.onclick = async () => {
     const v = await pickColor();
@@ -107,7 +108,46 @@ function colorField(value, title, onChange) {
 }
 
 let picking = null;
-function pickColor() {
+let screenPickOk = true;
+
+// Pipette d'écran (Windows) : bandeau avec la couleur survolée ; clic gauche pour la
+// prendre, clic droit ou Échap pour annuler. Sinon, pipette sur la vidéo de l'éditeur.
+async function pickColor() {
+  if (picking) { picking.cancel(); return null; }
+  if (!screenPickOk) return pickVideoColor();
+  const bar = el('div', 'screenpick');
+  const sw = el('i');
+  const code = el('b', null, '');
+  bar.append(sw, el('span', null, 'Clique n\'importe où sur l\'écran pour prendre la couleur · clic droit ou Échap pour annuler'), code);
+  document.body.append(bar);
+  const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); } };
+  document.addEventListener('keydown', onKey, true);
+  let un = null;
+  picking = { cancel: () => {} };
+  try {
+    un = await listen('screen-pick', e => { sw.style.background = e.payload; code.textContent = e.payload; });
+    const r = await invoke('pick_screen_color');
+    if (!r) return null;
+    // Sur la vidéo de l'éditeur : couleur de l'image elle-même (sans l'interface).
+    if (r.client && ed) {
+      const v = await colorAt(r.client[0], r.client[1]).catch(() => null);
+      if (v) return v;
+    }
+    return r.color;
+  } catch (e) {
+    screenPickOk = false;
+    picking = null;
+    bar.remove();
+    return pickVideoColor();
+  } finally {
+    un?.();
+    bar.remove();
+    document.removeEventListener('keydown', onKey, true);
+    if (picking && !picking.video) picking = null;
+  }
+}
+
+function pickVideoColor() {
   if (picking) { picking.cancel(); return Promise.resolve(null); }
   const stage = $('#overlays')?.parentElement;
   if (!stage || !ed) { toast('Ouvre un clip pour prendre une couleur dans la vidéo.'); return Promise.resolve(null); }
@@ -125,7 +165,7 @@ function pickColor() {
     };
     const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); done(null); } };
     document.addEventListener('keydown', onKey, true);
-    picking = { cancel: () => done(null) };
+    picking = { video: true, cancel: () => done(null) };
     veil.onpointermove = e => {
       const r = veil.getBoundingClientRect();
       dot.style.left = `${e.clientX - r.left}px`;

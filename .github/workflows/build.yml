@@ -175,17 +175,20 @@ jobs:
       # relancé doit répondre. Témoin : la dernière version publiée, puis ce build.
       - name: Tester le redémarrage après une mise à jour
         shell: pwsh
+        timeout-minutes: 15
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           function Test-Relaunch($setup, $label) {
-            Start-Process $setup -ArgumentList '/S' -Wait | Out-Null
+            (Start-Process $setup -ArgumentList '/S' -PassThru).WaitForExit(180000) | Out-Null
             $exe = "$env:LOCALAPPDATA\Clipo\Clipo.exe"
             Start-Process $exe | Out-Null
             Start-Sleep 15
             Remove-Item (Join-Path $env:TEMP 'clipo-maj.log') -ErrorAction SilentlyContinue
             $t0 = Get-Date
-            Start-Process $setup -ArgumentList '/P /UPDATE /R' -Wait | Out-Null
+            # -Wait attendrait aussi le Clipo relancé (processus enfant) : on n'attend que l'installateur.
+            $inst = Start-Process $setup -ArgumentList '/P /UPDATE /R' -PassThru
+            if (-not $inst.WaitForExit(180000)) { Write-Host "[$label] installateur toujours ouvert après 3 min" }
             Write-Host "[$label] installateur : $([int]((Get-Date) - $t0).TotalSeconds) s"
             $ok = $false
             foreach ($i in 1..12) {
@@ -199,7 +202,7 @@ jobs:
             if (Test-Path $log) { Get-Content $log | ForEach-Object { Write-Host "[$label] $_" } }
             Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'Clipo.exe' -or ($_.Name -eq 'msedgewebview2.exe' -and $_.CommandLine -like '*app.clipo.desktop*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
             Start-Sleep 2
-            Start-Process "$env:LOCALAPPDATA\Clipo\uninstall.exe" -ArgumentList '/S' -Wait | Out-Null
+            (Start-Process "$env:LOCALAPPDATA\Clipo\uninstall.exe" -ArgumentList '/S' -PassThru).WaitForExit(120000) | Out-Null
             Start-Sleep 2
             return $ok
           }

@@ -1,6 +1,9 @@
 // Clipo — client en tâche de fond (zone de notification) + fenêtre à la demande.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(windows)]
+mod screenpick;
+
 use base64::Engine as _;
 use clipo_core::clip::{self, ClipInfo};
 use clipo_core::config::Config;
@@ -515,6 +518,44 @@ fn pick_color(state: State<AppState>, path: String, t: f64, x: u32, y: u32) -> R
     }
 }
 
+#[derive(serde::Serialize)]
+struct ScreenPick {
+    color: String,
+    /// Position dans la fenêtre de Clipo (pixels CSS) si le clic y a eu lieu.
+    client: Option<(f64, f64)>,
+}
+
+/// Pipette d'écran : couleur n'importe où sur le bureau, deuxième écran compris.
+#[tauri::command]
+async fn pick_screen_color(app: AppHandle) -> Result<Option<ScreenPick>, String> {
+    #[cfg(windows)]
+    {
+        let h = app.clone();
+        let picked = tauri::async_runtime::spawn_blocking(move || {
+            screenpick::pick(|c| {
+                let _ = h.emit("screen-pick", c.to_string());
+            })
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        Ok(picked.map(|(color, x, y)| {
+            let client = app.get_webview_window("main").and_then(|w| {
+                let p = w.inner_position().ok()?;
+                let s = w.inner_size().ok()?;
+                let k = w.scale_factor().ok()?;
+                let (dx, dy) = (x - p.x, y - p.y);
+                (dx >= 0 && dy >= 0 && (dx as u32) < s.width && (dy as u32) < s.height).then(|| (dx as f64 / k, dy as f64 / k))
+            });
+            ScreenPick { color, client }
+        }))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        Err("Pipette d'écran disponible sous Windows seulement.".into())
+    }
+}
+
 /// Empreinte vocale des passages d'une voix (création ou enrichissement d'un profil).
 #[tauri::command(async)]
 fn voice_embedding(state: State<AppState>, clip: String, audio_index: u32, ranges: Vec<(f64, f64)>) -> Result<Vec<f32>, String> {
@@ -769,6 +810,7 @@ fn main() {
             transcribe,
             voice_embedding,
             pick_color,
+            pick_screen_color,
             system_fonts,
             write_sequence,
             write_sidecar
