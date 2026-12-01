@@ -6,5 +6,7 @@ resolver = "2"
 opt-level = "s"
 lto = true
 codegen-units = 1
-strip = true
+# Symboles (clipo.pdb, à part, non livré) : piles lisibles quand la CI diagnostique un blocage.
+debug = "line-tables-only"
+strip = "none"
 panic = "abort"

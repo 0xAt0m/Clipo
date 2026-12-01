@@ -754,7 +754,12 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 
 fn main() {
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            // Hors du fil principal : créer la fenêtre depuis ce rappel (fil principal,
+            // message d'une autre instance) bloquerait Clipo sous Windows.
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move { show_main(&app) });
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_drag::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
