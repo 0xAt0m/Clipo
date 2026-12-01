@@ -432,6 +432,10 @@ impl AudioEngine {
                 // La lecture du tube peut bloquer si la soundboard se fige : ce fil
                 // n'est pas attendu à l'arrêt (il s'arrête seul au prochain paquet).
                 std::thread::spawn(move || crate::soundboard::capture_loop(track, shared));
+            } else if kind == Kind::Mic && cfg.mic_from_soundboard {
+                // Idem pour le micro quand il peut venir du tube de la soundboard
+                // (voir capture::mic_or_soundboard).
+                std::thread::spawn(move || crate::capture::capture_loop(track, shared));
             } else {
                 threads.push(std::thread::spawn(move || crate::capture::capture_loop(track, shared)));
             }

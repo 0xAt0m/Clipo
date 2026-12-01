@@ -44,6 +44,9 @@ pub struct Status {
     pub soundboard: String,
     /// Détail de l'échec de connexion à la soundboard (vide si aucun).
     pub soundboard_error: String,
+    /// Source de la piste Micro : "off", "soundboard" (voix nettoyée par la soundboard)
+    /// ou "device" (périphérique d'entrée).
+    pub mic_source: String,
     /// Applications qui ont une piste en ce moment.
     pub apps: Vec<AppStatus>,
 }
@@ -232,6 +235,7 @@ impl Engine {
             || old.record_game != c.record_game
             || old.record_voice != c.record_voice
             || old.record_mic != c.record_mic
+            || old.mic_from_soundboard != c.mic_from_soundboard
             || old.record_soundboard != c.record_soundboard
             || old.record_apps != c.record_apps
             || old.app_exclude != c.app_exclude
@@ -370,6 +374,14 @@ impl Engine {
                 .to_string()
             },
             soundboard_error: self.watcher.apps.soundboard_error.lock().unwrap().clone(),
+            mic_source: if !self.cfg.record_mic || self.cfg.mic == "none" {
+                "off"
+            } else if self.watcher.apps.mic_from_soundboard.load(std::sync::atomic::Ordering::Relaxed) {
+                "soundboard"
+            } else {
+                "device"
+            }
+            .to_string(),
             apps: self
                 .audio
                 .as_ref()

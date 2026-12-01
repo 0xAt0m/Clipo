@@ -28,6 +28,10 @@ pub struct Config {
     pub record_game: bool,
     pub record_voice: bool,
     pub record_mic: bool,
+    /// Piste « Micro » : quand la soundboard (Echobox 0.7.3+) est ouverte, prendre ta voix
+    /// déjà nettoyée (réduction de bruit), sans les sons, publiée dans un tube nommé, au lieu du
+    /// périphérique. Soundboard fermée : retour au périphérique.
+    pub mic_from_soundboard: bool,
     /// Une piste par application qui joue du son (Spotify, Firefox…), hors jeu,
     /// vocal, soundboard et Clipo.
     pub record_apps: bool,
@@ -110,6 +114,7 @@ impl Default for Config {
             record_game: true,
             record_voice: true,
             record_mic: true,
+            mic_from_soundboard: true,
             record_apps: true,
             app_exclude: Vec::new(),
             record_soundboard: true,

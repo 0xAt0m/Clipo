@@ -15,6 +15,10 @@
 //!     14 réservé      u16       0
 //!   puis des trames entrelacées, en continu (silence compris), sans découpage.
 //! Clipo est le seul client ; il se reconnecte tout seul si la soundboard redémarre.
+//!
+//! Echobox 0.7.3+ publie aussi, dans un second tube et avec le même protocole, ta voix
+//! seule après sa réduction de bruit (sans les sons) : la piste « Micro » la préfère au
+//! périphérique quand elle existe (voir `capture::mic_or_soundboard`).
 
 use crate::audio::{nap, Shared, Track, RATE};
 use std::io::Read;
@@ -23,6 +27,26 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub const PIPE_NAME: &str = r"\\.\pipe\SoundboardW11.Clipo";
+/// Voix nettoyée par la soundboard, sans les sons (mono 48 kHz en pratique).
+pub const VOICE_PIPE_NAME: &str = r"\\.\pipe\Echobox.Voice";
+
+/// Le tube de la voix attend un client, sans s'y connecter (une connexion le prendrait :
+/// un seul client par tube). Faux si la soundboard ne le publie pas ou s'il est déjà pris.
+#[cfg(windows)]
+pub fn voice_pipe_available() -> bool {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn WaitNamedPipeW(name: *const u16, timeout_ms: u32) -> i32;
+    }
+    let name: Vec<u16> = VOICE_PIPE_NAME.encode_utf16().chain(std::iter::once(0)).collect();
+    // 1 ms : on ne veut pas attendre, seulement savoir si une instance est libre.
+    unsafe { WaitNamedPipeW(name.as_ptr(), 1) != 0 }
+}
+
+#[cfg(not(windows))]
+pub fn voice_pipe_available() -> bool {
+    false
+}
 pub const MAGIC: &[u8; 4] = b"SBCL";
 pub const HEADER_LEN: usize = 16;
 

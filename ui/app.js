@@ -145,7 +145,19 @@ function paintApps() {
   }
 }
 
+function paintMicSourceState() {
+  const n = $('#s-micsb-state');
+  if (!n || !status || !cfg) return;
+  n.textContent = !cfg.mic_from_soundboard
+    ? 'désactivé : la piste Micro enregistre toujours le périphérique'
+    : {
+        soundboard: 'en cours : ta voix nettoyée par la soundboard, sans les sons',
+        device: 'soundboard fermée ou trop ancienne (Echobox 0.7.3+) : périphérique utilisé',
+      }[status.mic_source] ?? 'quand Echobox est ouverte, sa voix débruitée (sans les sons) remplace le périphérique';
+}
+
 function paintSoundboardState() {
+  paintMicSourceState();
   const n = $('#s-sbstate');
   if (!n || !status) return;
   n.textContent = {
@@ -1617,6 +1629,7 @@ function fillSettings() {
   $('#s-voice').checked = cfg.record_voice;
   $('#s-voiceapp').value = cfg.voice_app;
   $('#s-mic-on').checked = cfg.record_mic;
+  $('#s-micsb').checked = cfg.mic_from_soundboard;
   $('#s-sb').checked = cfg.record_soundboard;
   $('#s-apps').checked = cfg.record_apps;
   $('#s-apps-now').dataset.sig = '';
@@ -1678,6 +1691,7 @@ function bindSettings() {
   on('#s-voice', 'record_voice', e => e.checked);
   on('#s-voiceapp', 'voice_app', e => e.value.trim());
   on('#s-mic-on', 'record_mic', e => e.checked);
+  on('#s-micsb', 'mic_from_soundboard', e => e.checked);
   on('#s-mic', 'mic', e => e.value);
   on('#s-sb', 'record_soundboard', e => e.checked);
   on('#s-apps', 'record_apps', e => e.checked);
