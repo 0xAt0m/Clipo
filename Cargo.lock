@@ -529,7 +529,7 @@ dependencies = [
 
 [[package]]
 name = "clipo"
-version = "1.4.4"
+version = "1.5.0"
 dependencies = [
  "base64 0.22.1",
  "clipo-core",
@@ -549,7 +549,7 @@ dependencies = [
 
 [[package]]
 name = "clipo-core"
-version = "1.4.4"
+version = "1.5.0"
 dependencies = [
  "chrono",
  "dirs 6.0.0",
@@ -558,6 +558,7 @@ dependencies = [
  "sysinfo",
  "ureq",
  "wasapi",
+ "zip",
 ]
 
 [[package]]

@@ -233,14 +233,15 @@ fn is_video(p: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn scan(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
+/// Vidéos d'un dossier (et de ses sous-dossiers non cachés, jusqu'à `depth` niveaux).
+pub fn scan_videos(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let p = e.path();
         if p.is_dir() {
             let hidden = p.file_name().map(|n| n.to_string_lossy().starts_with('.')).unwrap_or(true);
             if depth > 0 && !hidden {
-                scan(&p, depth - 1, out);
+                scan_videos(&p, depth - 1, out);
             }
         } else if is_video(&p) {
             out.push(p);
@@ -253,10 +254,10 @@ fn scan(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
 pub fn list_clips(ffmpeg: &Path, dir: &Path, extra: &[String]) -> Vec<ClipInfo> {
     let mut v: Vec<ClipInfo> = Vec::new();
     let mut files = Vec::new();
-    scan(dir, 0, &mut files);
+    scan_videos(dir, 0, &mut files);
     let main_count = files.len();
     for d in extra {
-        scan(Path::new(d), 3, &mut files);
+        scan_videos(Path::new(d), 3, &mut files);
     }
     for (i, p) in files.iter().enumerate() {
         if let Some(mut info) = clip_info(p) {

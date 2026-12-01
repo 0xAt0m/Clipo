@@ -10,6 +10,7 @@ pub mod recorder;
 pub mod sound;
 pub mod soundboard;
 pub mod subtitles;
+pub mod transfer;
 pub mod watch;
 
 use audio::AudioEngine;
