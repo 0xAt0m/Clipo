@@ -66,9 +66,6 @@ fn s(v: &[&str]) -> Vec<String> {
     v.iter().map(|x| x.to_string()).collect()
 }
 
-/// Hauteur maximale de l'image quand l'encodage se fait sur le processeur (x264).
-pub const SOFT_MAX_HEIGHT: u32 = 1080;
-
 /// Raison connue pour laquelle l'encodage par la carte graphique a échoué, lue dans le
 /// journal de détection : de quoi dire quoi faire plutôt que « Logiciel (x264) ».
 pub fn encoder_hint(detect_log: &str) -> Option<String> {
@@ -85,17 +82,27 @@ pub fn encoder_hint(detect_log: &str) -> Option<String> {
     None
 }
 
+/// Essai éclair de NVENC (une image noire, sans capture) : renvoie l'indice de
+/// `encoder_hint` si le pilote NVIDIA est trop ancien pour ce ffmpeg. Sans carte NVIDIA,
+/// l'erreur est autre et rien n'est signalé.
+pub fn nvenc_driver_hint(ffmpeg: &Path) -> Option<String> {
+    let out = command(ffmpeg)
+        .args(["-loglevel", "error", "-f", "lavfi", "-i", "color=black:s=256x256:d=0.1"])
+        .args(["-frames:v", "1", "-c:v", "h264_nvenc", "-f", "null", "-"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .output()
+        .ok()?;
+    encoder_hint(&String::from_utf8_lossy(&out.stderr))
+}
+
 /// Arguments d'entrée (capture) + filtre + encodeur pour le buffer.
 /// `hwnd` : fenêtre du jeu à capturer seule (0 = l'écran choisi dans les réglages).
 pub fn capture_args(cfg: &Config, pipe: Pipeline, hwnd: u64) -> Vec<String> {
     let enc = pipe.enc;
-    // La capture de secours ne tient pas 60 images par seconde, ni l'encodage par le
-    // processeur pendant une partie : en 1440p60, x264 prenait du retard (deux fois moins
-    // d'images que de temps réel, clip vidéo deux fois plus court que le son).
-    let soft = enc == Encoder::X264;
-    let fps = if pipe.grab == Grab::Gdi || soft { cfg.fps.min(30) } else { cfg.fps };
-    // Encodage logiciel : 1080p au plus (0 = taille de l'écran).
-    let height = if soft && (cfg.height == 0 || cfg.height > SOFT_MAX_HEIGHT) { SOFT_MAX_HEIGHT } else { cfg.height };
+    // La capture de secours ne tient pas 60 images par seconde.
+    let fps = if pipe.grab == Grab::Gdi { cfg.fps.min(30) } else { cfg.fps };
+    let height = cfg.height;
     let gop = (fps * 2).to_string();
     let br = format!("{}M", cfg.bitrate_mbps);
     let maxbr = format!("{}M", cfg.bitrate_mbps * 3 / 2);
@@ -397,21 +404,6 @@ mod tests {
             .unwrap_or(false);
         assert!(ok, "ffmpeg n'a pas créé les segments de test");
         (0..3).map(|i| dir.join(format!("{prefix}_{i:03}.ts"))).collect()
-    }
-
-    #[test]
-    fn software_encoding_is_capped() {
-        let cfg = Config { fps: 60, height: 0, ..Config::default() };
-        let soft = capture_args(&cfg, Pipeline { grab: Grab::Wgc, enc: Encoder::X264 }, 0).join(" ");
-        let hard = capture_args(&cfg, Pipeline { grab: Grab::Wgc, enc: Encoder::Nvenc }, 0).join(" ");
-        if cfg!(windows) {
-            assert!(soft.contains("height=1080") && soft.contains("fps=30"), "{soft}");
-            assert!(hard.contains("height=-2") && hard.contains("fps=60"), "{hard}");
-        } else {
-            assert!(soft.contains("rate=30"), "{soft}");
-            assert!(hard.contains("rate=60"), "{hard}");
-        }
-        assert!(soft.contains("-g 60"), "{soft}");
     }
 
     #[test]
