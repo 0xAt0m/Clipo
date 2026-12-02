@@ -66,20 +66,44 @@ fn s(v: &[&str]) -> Vec<String> {
     v.iter().map(|x| x.to_string()).collect()
 }
 
+/// Hauteur maximale de l'image quand l'encodage se fait sur le processeur (x264).
+pub const SOFT_MAX_HEIGHT: u32 = 1080;
+
+/// Raison connue pour laquelle l'encodage par la carte graphique a échoué, lue dans le
+/// journal de détection : de quoi dire quoi faire plutôt que « Logiciel (x264) ».
+pub fn encoder_hint(detect_log: &str) -> Option<String> {
+    if detect_log.contains("minimum required Nvidia driver") {
+        let version = detect_log
+            .split("minimum required Nvidia driver for nvenc is ")
+            .nth(1)
+            .and_then(|r| r.split_whitespace().next())
+            .unwrap_or("récent");
+        return Some(format!(
+            "pilote NVIDIA trop ancien : installez la version {version} ou plus récente pour encoder sur la carte graphique"
+        ));
+    }
+    None
+}
+
 /// Arguments d'entrée (capture) + filtre + encodeur pour le buffer.
 /// `hwnd` : fenêtre du jeu à capturer seule (0 = l'écran choisi dans les réglages).
 pub fn capture_args(cfg: &Config, pipe: Pipeline, hwnd: u64) -> Vec<String> {
     let enc = pipe.enc;
-    // La capture de secours ne tient pas 60 images par seconde.
-    let fps = if pipe.grab == Grab::Gdi { cfg.fps.min(30) } else { cfg.fps };
+    // La capture de secours ne tient pas 60 images par seconde, ni l'encodage par le
+    // processeur pendant une partie : en 1440p60, x264 prenait du retard (deux fois moins
+    // d'images que de temps réel, clip vidéo deux fois plus court que le son).
+    let soft = enc == Encoder::X264;
+    let fps = if pipe.grab == Grab::Gdi || soft { cfg.fps.min(30) } else { cfg.fps };
+    // Encodage logiciel : 1080p au plus (0 = taille de l'écran).
+    let height = if soft && (cfg.height == 0 || cfg.height > SOFT_MAX_HEIGHT) { SOFT_MAX_HEIGHT } else { cfg.height };
     let gop = (fps * 2).to_string();
     let br = format!("{}M", cfg.bitrate_mbps);
     let maxbr = format!("{}M", cfg.bitrate_mbps * 3 / 2);
     let buf = format!("{}M", cfg.bitrate_mbps * 2);
     let mut a: Vec<String> = Vec::new();
     let cursor = if cfg.capture_cursor { 1 } else { 0 };
-    let scale = if cfg.height > 0 {
-        format!("scale=-2:{}:flags=fast_bilinear,", cfg.height)
+    let scale = if height > 0 {
+        format!("scale=-2:{height}:flags=fast_bilinear,")
     } else {
         String::new()
     };
@@ -91,9 +115,9 @@ pub fn capture_args(cfg: &Config, pipe: Pipeline, hwnd: u64) -> Vec<String> {
     } else if pipe.grab == Grab::Wgc {
         let source = if hwnd != 0 { format!("hwnd={hwnd}") } else { format!("monitor_idx={}", cfg.monitor) };
         // Le redimensionnement se fait sur le GPU ; dimensions paires pour l'encodeur.
-        let size = if cfg.height > 0 {
-            let w = (cfg.height * 16 / 9) & !1;
-            format!(":width={w}:height={}:resize_mode=scale_aspect", cfg.height)
+        let size = if height > 0 {
+            let w = (height * 16 / 9) & !1;
+            format!(":width={w}:height={height}:resize_mode=scale_aspect")
         } else {
             ":width=-2:height=-2".to_string()
         };
@@ -112,7 +136,7 @@ pub fn capture_args(cfg: &Config, pipe: Pipeline, hwnd: u64) -> Vec<String> {
             cfg.monitor
         );
         // Sans redimensionnement, les images restent sur le GPU (zéro copie).
-        let zero_copy = cfg.height == 0;
+        let zero_copy = height == 0;
         let filter = match (enc, zero_copy) {
             (Encoder::Nvenc, true) | (Encoder::Amf, true) => grab,
             (Encoder::Qsv, true) => format!("{grab},hwmap=derive_device=qsv,format=qsv"),
@@ -373,6 +397,30 @@ mod tests {
             .unwrap_or(false);
         assert!(ok, "ffmpeg n'a pas créé les segments de test");
         (0..3).map(|i| dir.join(format!("{prefix}_{i:03}.ts"))).collect()
+    }
+
+    #[test]
+    fn software_encoding_is_capped() {
+        let cfg = Config { fps: 60, height: 0, ..Config::default() };
+        let soft = capture_args(&cfg, Pipeline { grab: Grab::Wgc, enc: Encoder::X264 }, 0).join(" ");
+        let hard = capture_args(&cfg, Pipeline { grab: Grab::Wgc, enc: Encoder::Nvenc }, 0).join(" ");
+        if cfg!(windows) {
+            assert!(soft.contains("height=1080") && soft.contains("fps=30"), "{soft}");
+            assert!(hard.contains("height=-2") && hard.contains("fps=60"), "{hard}");
+        } else {
+            assert!(soft.contains("rate=30"), "{soft}");
+            assert!(hard.contains("rate=60"), "{hard}");
+        }
+        assert!(soft.contains("-g 60"), "{soft}");
+    }
+
+    #[test]
+    fn nvidia_driver_hint() {
+        let log = "[h264_nvenc @ 0] Driver does not support the required nvenc API version. Required: 13.1 Found: 13.0\n\
+                   [h264_nvenc @ 0] The minimum required Nvidia driver for nvenc is 610.00 or newer\n";
+        let hint = encoder_hint(log).unwrap();
+        assert!(hint.contains("610.00"), "{hint}");
+        assert_eq!(encoder_hint("=== essai Wgc + X264\n=== OK\n"), None);
     }
 
     #[test]

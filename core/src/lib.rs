@@ -350,7 +350,16 @@ impl Engine {
             mode: self.cfg.buffer_mode.clone(),
             waiting_game,
             ffmpeg_ok: self.ffmpeg_ok,
-            encoder: self.pipeline.map(|p| p.label()),
+            encoder: self.pipeline.map(|p| {
+                let hint = (p.enc == ffmpeg::Encoder::X264)
+                    .then(|| std::fs::read_to_string(self.tmp.join("detect.log")).ok())
+                    .flatten()
+                    .and_then(|t| ffmpeg::encoder_hint(&t));
+                match hint {
+                    Some(h) => format!("{} ({h})", p.label()),
+                    None => p.label(),
+                }
+            }),
             voice_detected: self.watcher.apps.voice_detected(),
             video_trouble,
             tracks: self
