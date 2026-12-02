@@ -158,18 +158,42 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
 }
 
 fn show_main(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
+    // Un seul appel à la fois : le démarrage, l'icône et une deuxième instance (rappel
+    // hors du fil principal) pouvaient créer la fenêtre en même temps. Sans attendre :
+    // créer une fenêtre hors du fil principal attend ce fil, qui ne doit donc jamais
+    // rester bloqué ici ; l'appel déjà en cours montre la fenêtre de toute façon.
+    static LOCK: Mutex<u32> = Mutex::new(0);
+    let mut n = match LOCK.try_lock() {
+        Ok(n) => n,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return,
+    };
+    if let Some(w) = main_window(app) {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
         return;
     }
     // La fenêtre est détruite à la fermeture : aucun moteur web ne tourne en fond.
-    let _ = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+    // Nom nouveau à chaque création : Tauri retire une fenêtre fermée de sa liste par son
+    // nom, une fois l'événement de destruction traité. Si une nouvelle fenêtre portait le
+    // même nom entre-temps, c'est elle qui était retirée : toutes ses demandes échouaient
+    // alors avec « failed to acquire webview reference » (formes d'onde, état du buffer…).
+    *n += 1;
+    let _ = WebviewWindowBuilder::new(app, format!("main-{}", *n), WebviewUrl::App("index.html".into()))
         .title("Clipo")
         .inner_size(1240.0, 800.0)
         .min_inner_size(960.0, 620.0)
         .build();
+}
+
+/// Fenêtre principale ouverte, quel que soit son numéro.
+fn main_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    app.webview_windows()
+        .into_iter()
+        .filter(|(label, _)| label.starts_with("main-"))
+        .max_by_key(|(label, _)| label.trim_start_matches("main-").parse::<u32>().unwrap_or(0))
+        .map(|(_, w)| w)
 }
 
 /// Joue un fichier .wav (bloquant : à appeler hors du fil principal).
@@ -540,7 +564,7 @@ async fn pick_screen_color(app: AppHandle) -> Result<Option<ScreenPick>, String>
         .await
         .map_err(|e| e.to_string())??;
         Ok(picked.map(|(color, x, y)| {
-            let client = app.get_webview_window("main").and_then(|w| {
+            let client = main_window(&app).and_then(|w| {
                 let p = w.inner_position().ok()?;
                 let s = w.inner_size().ok()?;
                 let k = w.scale_factor().ok()?;

@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Fenêtre principale de Clipo",
-  "windows": ["main"],
+  "windows": ["main-*"],
   "permissions": ["core:default", "dialog:default", "drag:default"]
 }
