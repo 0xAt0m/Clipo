@@ -102,15 +102,14 @@ pub fn capture_args(cfg: &Config, pipe: Pipeline, hwnd: u64) -> Vec<String> {
     let enc = pipe.enc;
     // La capture de secours ne tient pas 60 images par seconde.
     let fps = if pipe.grab == Grab::Gdi { cfg.fps.min(30) } else { cfg.fps };
-    let height = cfg.height;
     let gop = (fps * 2).to_string();
     let br = format!("{}M", cfg.bitrate_mbps);
     let maxbr = format!("{}M", cfg.bitrate_mbps * 3 / 2);
     let buf = format!("{}M", cfg.bitrate_mbps * 2);
     let mut a: Vec<String> = Vec::new();
     let cursor = if cfg.capture_cursor { 1 } else { 0 };
-    let scale = if height > 0 {
-        format!("scale=-2:{height}:flags=fast_bilinear,")
+    let scale = if cfg.height > 0 {
+        format!("scale=-2:{}:flags=fast_bilinear,", cfg.height)
     } else {
         String::new()
     };
@@ -122,9 +121,9 @@ pub fn capture_args(cfg: &Config, pipe: Pipeline, hwnd: u64) -> Vec<String> {
     } else if pipe.grab == Grab::Wgc {
         let source = if hwnd != 0 { format!("hwnd={hwnd}") } else { format!("monitor_idx={}", cfg.monitor) };
         // Le redimensionnement se fait sur le GPU ; dimensions paires pour l'encodeur.
-        let size = if height > 0 {
-            let w = (height * 16 / 9) & !1;
-            format!(":width={w}:height={height}:resize_mode=scale_aspect")
+        let size = if cfg.height > 0 {
+            let w = (cfg.height * 16 / 9) & !1;
+            format!(":width={w}:height={}:resize_mode=scale_aspect", cfg.height)
         } else {
             ":width=-2:height=-2".to_string()
         };
@@ -143,7 +142,7 @@ pub fn capture_args(cfg: &Config, pipe: Pipeline, hwnd: u64) -> Vec<String> {
             cfg.monitor
         );
         // Sans redimensionnement, les images restent sur le GPU (zéro copie).
-        let zero_copy = height == 0;
+        let zero_copy = cfg.height == 0;
         let filter = match (enc, zero_copy) {
             (Encoder::Nvenc, true) | (Encoder::Amf, true) => grab,
             (Encoder::Qsv, true) => format!("{grab},hwmap=derive_device=qsv,format=qsv"),
@@ -226,31 +225,6 @@ pub fn detect_pipeline(ffmpeg: &Path, cfg: &Config, log: &Path, skip: usize) -> 
         }
     }
     None
-}
-
-/// Un segment du buffer est-il une image figée du début à la fin ? (décodage sur le
-/// processeur, filtre `freezedetect`). `None` si l'analyse n'a pas pu se faire.
-/// `work` : fichier temporaire pour le journal de ffmpeg.
-pub fn segment_frozen(ffmpeg: &Path, segment: &Path, work: &Path) -> Option<bool> {
-    let log = std::fs::File::create(work).ok()?;
-    let mut cmd = command(ffmpeg);
-    cmd.args(["-nostats", "-loglevel", "info", "-threads", "2", "-i"])
-        .arg(segment)
-        // Seuil bas : le bruit d'encodage d'une image fixe ne compte pas comme mouvement.
-        .args(["-an", "-vf", "freezedetect=n=-60dB:d=1.5", "-f", "null", "-"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::from(log));
-    if !run_with_timeout(cmd, 10) {
-        return None;
-    }
-    let text = std::fs::read_to_string(work).ok()?;
-    Some(frozen_from_log(&text))
-}
-
-/// Journal de `freezedetect` : figé si une immobilité commence et ne finit jamais.
-fn frozen_from_log(text: &str) -> bool {
-    text.contains("freezedetect.freeze_start") && !text.contains("freezedetect.freeze_end")
 }
 
 pub fn is_available(ffmpeg: &Path) -> bool {
@@ -383,28 +357,6 @@ pub fn waveform(ffmpeg: &Path, file: &Path, stream: u32, per_sec: u32) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
-
-    /// ffmpeg livré (CI Windows) ou celui du PATH ; None si aucun.
-    fn test_ffmpeg() -> Option<PathBuf> {
-        let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/resources/ffmpeg.exe");
-        let p = if bundled.exists() { bundled } else { PathBuf::from("ffmpeg") };
-        is_available(&p).then_some(p)
-    }
-
-    /// Segments de 2 s comme ceux du buffer, d'une source animée ou figée.
-    fn make_segments(ff: &Path, dir: &Path, prefix: &str, source: &str) -> Vec<PathBuf> {
-        let ok = command(ff)
-            .args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", source, "-t", "6"])
-            .args(["-c:v", "libx264", "-preset", "ultrafast", "-g", "120", "-an"])
-            .args(["-f", "segment", "-segment_format", "mpegts", "-segment_time", "2", "-reset_timestamps", "0"])
-            .arg(dir.join(format!("{prefix}_%03d.ts")))
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        assert!(ok, "ffmpeg n'a pas créé les segments de test");
-        (0..3).map(|i| dir.join(format!("{prefix}_{i:03}.ts"))).collect()
-    }
 
     #[test]
     fn nvidia_driver_hint() {
@@ -413,35 +365,5 @@ mod tests {
         let hint = encoder_hint(log).unwrap();
         assert!(hint.contains("610.00"), "{hint}");
         assert_eq!(encoder_hint("=== essai Wgc + X264\n=== OK\n"), None);
-    }
-
-    #[test]
-    fn freeze_log() {
-        assert!(frozen_from_log("[freezedetect @ 0] lavfi.freezedetect.freeze_start: 0\n"));
-        assert!(!frozen_from_log(
-            "lavfi.freezedetect.freeze_start: 0\nlavfi.freezedetect.freeze_duration: 1.6\nlavfi.freezedetect.freeze_end: 1.6\n"
-        ));
-        assert!(!frozen_from_log("frame=  120 fps=0.0\n"));
-    }
-
-    #[test]
-    fn frozen_segments_are_detected() {
-        let Some(ff) = test_ffmpeg() else {
-            eprintln!("ffmpeg absent : test ignoré");
-            return;
-        };
-        let dir = std::env::temp_dir().join(format!("clipo-freeze-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let log = dir.join("freeze.log");
-        let moving = make_segments(&ff, &dir, "m", "testsrc2=size=1280x720:rate=60");
-        // Une seule image répétée : ce que donne une capture de fenêtre qui ne reçoit plus rien.
-        let still = make_segments(&ff, &dir, "f", "testsrc2=size=1280x720:rate=60,trim=end_frame=1,loop=-1:1,setpts=N/60/TB");
-        for s in &moving {
-            assert_eq!(segment_frozen(&ff, s, &log), Some(false), "{}", s.display());
-        }
-        for s in &still {
-            assert_eq!(segment_frozen(&ff, s, &log), Some(true), "{}", s.display());
-        }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

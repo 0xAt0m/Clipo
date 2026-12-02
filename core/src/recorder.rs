@@ -13,8 +13,6 @@ use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
 
 pub const SEGMENT_SECS: u64 = 2;
-/// Segments figés d'affilée (capture d'une fenêtre) avant de repasser sur l'écran.
-const FROZEN_LIMIT: u32 = 3;
 
 #[derive(Clone, Debug)]
 pub struct Segment {
@@ -98,7 +96,6 @@ impl Recorder {
                 let usable = h != 0
                     && h != bad
                     && crate::capture::window_alive(h)
-                    && crate::capture::window_visible(h)
                     && !crate::capture::window_minimized(h);
                 if usable { h } else { 0 }
             };
@@ -114,13 +111,6 @@ impl Recorder {
                         continue;
                     }
                 };
-                // Capture d'une fenêtre : les segments terminés sont vérifiés un à un ; si
-                // l'image ne bouge plus du tout pendant FROZEN_LIMIT segments, la fenêtre
-                // ne livre plus d'images (cachée, remplacée par une autre fenêtre du jeu,
-                // plein écran exclusif…) et l'on repasse sur l'écran.
-                let mut checked = 0u32;
-                let small = cfg.bitrate_mbps as u64 * 1_000_000 / 8 * SEGMENT_SECS / 3;
-                let mut frozen = 0u32;
                 // Supervision : purge des vieux segments, relance si ffmpeg s'arrête
                 // (changement de résolution, invite UAC, écran verrouillé…).
                 loop {
@@ -156,37 +146,6 @@ impl Recorder {
                             std::thread::sleep(Duration::from_millis(100));
                         }
                         break;
-                    }
-                    if hwnd != 0 {
-                        let done: Vec<Segment> = {
-                            let mut v: Vec<Segment> = list_segments(&dir2).into_iter().filter(|s| s.run == run).collect();
-                            v.pop(); // en cours d'écriture
-                            v.into_iter().filter(|s| s.index >= checked).collect()
-                        };
-                        for s in done {
-                            checked = s.index + 1;
-                            // Une image figée se compresse presque à rien : seuls les segments
-                            // bien plus petits que le débit prévu sont décodés (coût processeur).
-                            let size = std::fs::metadata(&s.path).map(|m| m.len()).unwrap_or(u64::MAX);
-                            if size > small {
-                                frozen = 0;
-                                continue;
-                            }
-                            match ffmpeg::segment_frozen(&ffmpeg, &s.path, &dir2.join("freeze.log")) {
-                                Some(true) => frozen += 1,
-                                Some(false) => frozen = 0,
-                                None => {}
-                            }
-                        }
-                        if frozen >= FROZEN_LIMIT {
-                            bad_hwnd = hwnd;
-                            let _ = std::fs::write(
-                                dir2.join("recorder-fenetre.log"),
-                                format!("Fenêtre {hwnd} : image figée pendant {} s, capture de l'écran à la place.\n", frozen as u64 * SEGMENT_SECS),
-                            );
-                            quit(&mut child);
-                            break;
-                        }
                     }
                     let now = SystemTime::now();
                     for s in list_segments(&dir2) {
