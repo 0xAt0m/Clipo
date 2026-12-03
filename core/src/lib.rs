@@ -146,6 +146,17 @@ impl Engine {
         needed.then(|| (self.ffmpeg.clone(), self.cfg.clone(), self.tmp.join("detect.log")))
     }
 
+    /// Pourquoi la carte graphique n'encode pas (pilote trop ancien…), si la capture
+    /// retenue encode avec le processeur et que le journal de détection le dit.
+    pub fn encoder_hint(&self) -> Option<String> {
+        let p = self.pipeline?;
+        if p.enc != ffmpeg::Encoder::X264 {
+            return None;
+        }
+        let text = std::fs::read_to_string(self.tmp.join("detect.log")).ok()?;
+        ffmpeg::encoder_hint(&text)
+    }
+
     /// Résultat d'une détection faite hors du verrou (voir `pending_detection`).
     pub fn set_detected(&mut self, pipe: Option<Pipeline>) {
         if self.pipeline.is_some() {
@@ -351,11 +362,7 @@ impl Engine {
             waiting_game,
             ffmpeg_ok: self.ffmpeg_ok,
             encoder: self.pipeline.map(|p| {
-                let hint = (p.enc == ffmpeg::Encoder::X264)
-                    .then(|| std::fs::read_to_string(self.tmp.join("detect.log")).ok())
-                    .flatten()
-                    .and_then(|t| ffmpeg::encoder_hint(&t));
-                match hint {
+                match self.encoder_hint() {
                     Some(h) => format!("{} ({h})", p.label()),
                     None => p.label(),
                 }

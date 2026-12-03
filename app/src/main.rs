@@ -110,6 +110,27 @@ fn app_version(app: AppHandle) -> String {
     app.package_info().version.to_string()
 }
 
+/// Avertissement (une fois par lancement) : la carte graphique n'encode pas, par exemple
+/// parce que son pilote est trop ancien pour le ffmpeg livré. Rien n'est changé à la
+/// capture : c'est à l'utilisateur de mettre le pilote à jour.
+fn warn_encoder(app: &AppHandle, hint: &str) {
+    static SHOWN: AtomicBool = AtomicBool::new(false);
+    if SHOWN.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let mut body = hint.to_string();
+    if let Some(first) = body.get_mut(0..1) {
+        first.make_ascii_uppercase();
+    }
+    let _ = app
+        .notification()
+        .builder()
+        .title("Clipo encode avec le processeur")
+        .body(format!("{body}. Les clips peuvent être saccadés ou figés."))
+        .show();
+    let _ = app.emit("encoder-warning", hint.to_string());
+}
+
 /// Annonce : entrée dans le menu de l'icône, bandeau dans la fenêtre, et notification
 /// Windows si `notify`.
 fn announce_update(app: &AppHandle, info: &UpdateInfo, notify: bool) {
@@ -925,6 +946,15 @@ fn main() {
             // l'arrête après sa fermeture, et bascule sur la capture de secours si
             // la capture légère échoue. Le premier passage est immédiat ; la détection
             // de l'encodeur prend une à deux secondes, hors du fil principal.
+            // Pilote NVIDIA trop ancien pour le ffmpeg livré : avertissement dès le démarrage,
+            // sans attendre que le buffer démarre.
+            let h = handle.clone();
+            std::thread::spawn(move || {
+                let ffmpeg = h.state::<AppState>().engine.lock().unwrap().ffmpeg.clone();
+                if let Some(hint) = clipo_core::ffmpeg::nvenc_driver_hint(&ffmpeg) {
+                    warn_encoder(&h, &hint);
+                }
+            });
             let h = handle.clone();
             std::thread::spawn(move || loop {
                 let state = h.state::<AppState>();
@@ -934,7 +964,14 @@ fn main() {
                 let pending = state.engine.lock().unwrap().pending_detection();
                 if let Some((ffmpeg, cfg, log)) = pending {
                     let pipe = clipo_core::ffmpeg::detect_pipeline(&ffmpeg, &cfg, &log, 0);
-                    state.engine.lock().unwrap().set_detected(pipe);
+                    let hint = {
+                        let mut e = state.engine.lock().unwrap();
+                        e.set_detected(pipe);
+                        e.encoder_hint()
+                    };
+                    if let Some(hint) = hint {
+                        warn_encoder(&h, &hint);
+                    }
                 }
                 let changed = state.engine.lock().unwrap().maintain(busy);
                 if changed {

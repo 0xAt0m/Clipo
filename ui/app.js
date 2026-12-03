@@ -2010,6 +2010,7 @@ async function init() {
   listen('clip-error', e => fail(e.payload));
   listen('status-changed', refreshStatus);
   listen('update-available', e => showUpdate(e.payload));
+  listen('encoder-warning', e => toast(`Clipo encode avec le processeur : ${e.payload}.`, { error: true }));
   listen('update-progress', e => {
     $('#update-text').textContent = `Téléchargement de Clipo ${pendingUpdate?.version ?? ''}… ${Math.round(e.payload * 100)} %`;
   });
