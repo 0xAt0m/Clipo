@@ -541,13 +541,27 @@ pub fn window_minimized(hwnd: u64) -> bool {
 }
 
 /// Une application Direct3D est-elle en plein écran exclusif ? La capture de sa fenêtre
-/// (Windows Graphics Capture) ne reçoit alors plus d'images : vidéo figée, cadrée sur
-/// l'ancienne taille de l'écran. La capture de l'écran, elle, fonctionne.
+/// (Windows Graphics Capture) ne reçoit alors plus d'images.
 #[cfg(windows)]
 pub fn exclusive_fullscreen() -> bool {
     // QUNS_RUNNING_D3D_FULL_SCREEN
     let mut state = 0i32;
     unsafe { win32::SHQueryUserNotificationState(&mut state) == 0 && state == 3 }
+}
+
+/// La fenêtre couvre-t-elle tout l'écran `index` (plein écran ou fenêtré sans bordure) ?
+/// Filmer la fenêtre n'apporte alors rien de plus que filmer l'écran, et peut échouer :
+/// un jeu qui ne gère pas la mise à l'échelle de Windows (150 % sur un écran 4K, par
+/// exemple) est agrandi par Windows, et sa capture donne une image 2560×1440 figée dans
+/// le coin d'un cadre 3840×2160.
+#[cfg(windows)]
+pub fn window_covers_monitor(hwnd: u64, index: u32) -> bool {
+    let mut r = win32::Rect::default();
+    if unsafe { win32::GetWindowRect(hwnd as isize, &mut r) } == 0 {
+        return false;
+    }
+    let Some((x, y, w, h)) = monitor_rect(index) else { return false };
+    r.left <= x && r.top <= y && r.right >= x + w && r.bottom >= y + h
 }
 
 /// Taille de la fenêtre (largeur, hauteur), pour relancer la capture quand elle change.
@@ -596,6 +610,11 @@ pub fn window_minimized(_hwnd: u64) -> bool {
 
 #[cfg(not(windows))]
 pub fn exclusive_fullscreen() -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+pub fn window_covers_monitor(_hwnd: u64, _index: u32) -> bool {
     false
 }
 

@@ -97,7 +97,8 @@ impl Recorder {
                     && h != bad
                     && crate::capture::window_alive(h)
                     && !crate::capture::window_minimized(h)
-                    && !crate::capture::exclusive_fullscreen();
+                    && !crate::capture::exclusive_fullscreen()
+                    && !crate::capture::window_covers_monitor(h, cfg.monitor);
                 if usable { h } else { 0 }
             };
             while !stop2.load(Ordering::Relaxed) {
