@@ -130,7 +130,12 @@ pub fn capture_args(cfg: &Config, pipe: Pipeline, hwnd: u64) -> Vec<String> {
         // La source ne livre une image que lorsque l'écran change : `fps` régularise.
         let grab = format!("gfxcapture={source}:capture_cursor={cursor}:max_framerate={fps}{size},fps={fps}");
         let filter = match enc {
-            Encoder::Nvenc | Encoder::Amf => grab,
+            // Images copiées en mémoire avant l'encodeur matériel : passées directement à
+            // NVENC (textures D3D11 de gfxcapture), la vidéo restait figée sur une seule
+            // image (clips d'Arthur, 1.5.6, capture de l'écran comme de la fenêtre), alors
+            // que le même gfxcapture suivi de hwdownload (chemin x264) donnait une vidéo
+            // normale sur le même PC.
+            Encoder::Nvenc | Encoder::Amf => format!("{grab},hwdownload,format=bgra"),
             Encoder::Qsv => format!("{grab},hwmap=derive_device=qsv,format=qsv"),
             Encoder::X264 => format!("{grab},hwdownload,format=bgra,format=yuv420p"),
         };
@@ -357,6 +362,18 @@ pub fn waveform(ffmpeg: &Path, file: &Path, stream: u32, per_sec: u32) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wgc_frames_are_downloaded_before_hardware_encoders() {
+        if !cfg!(windows) {
+            return;
+        }
+        let cfg = Config::default();
+        for enc in [Encoder::Nvenc, Encoder::Amf, Encoder::X264] {
+            let a = capture_args(&cfg, Pipeline { grab: Grab::Wgc, enc }, 0).join(" ");
+            assert!(a.contains("gfxcapture=") && a.contains(",hwdownload,format=bgra"), "{a}");
+        }
+    }
 
     #[test]
     fn nvidia_driver_hint() {
