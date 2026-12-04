@@ -551,9 +551,9 @@ pub fn exclusive_fullscreen() -> bool {
 
 /// La fenêtre couvre-t-elle tout l'écran `index` (plein écran ou fenêtré sans bordure) ?
 /// Filmer la fenêtre n'apporte alors rien de plus que filmer l'écran, et peut échouer :
-/// un jeu qui ne gère pas la mise à l'échelle de Windows (150 % sur un écran 4K, par
-/// exemple) est agrandi par Windows, et sa capture donne une image 2560×1440 figée dans
-/// le coin d'un cadre 3840×2160.
+/// un jeu réglé en 3840×2160 « sans bordure » sur un écran 2560×1440 a une fenêtre plus
+/// grande que l'écran ; sa capture donne un cadre 3840×2160, noir hors de la partie
+/// visible (2560×1440 dans le coin), et figé. L'écran montre, lui, ce qu'on voit.
 #[cfg(windows)]
 pub fn window_covers_monitor(hwnd: u64, index: u32) -> bool {
     let mut r = win32::Rect::default();
