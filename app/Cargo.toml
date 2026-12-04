@@ -1,6 +1,6 @@
 [package]
 name = "clipo"
-version = "1.5.5"
+version = "1.5.6"
 edition = "2021"
 description = "Clips de jeu et montage minimaliste"
 

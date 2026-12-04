@@ -536,6 +536,13 @@ pub fn window_minimized(hwnd: u64) -> bool {
     unsafe { win32::IsIconic(hwnd as isize) != 0 }
 }
 
+/// Taille de la fenêtre (largeur, hauteur), pour relancer la capture quand elle change.
+#[cfg(windows)]
+pub fn window_size(hwnd: u64) -> Option<(i32, i32)> {
+    let mut r = win32::Rect::default();
+    (unsafe { win32::GetWindowRect(hwnd as isize, &mut r) } != 0).then(|| (r.right - r.left, r.bottom - r.top))
+}
+
 /// Position et taille (x, y, largeur, hauteur) d'un écran ; 0 = écran principal.
 #[cfg(windows)]
 pub fn monitor_rect(index: u32) -> Option<(i32, i32, i32, i32)> {
@@ -571,6 +578,11 @@ pub fn window_alive(_hwnd: u64) -> bool {
 #[cfg(not(windows))]
 pub fn window_minimized(_hwnd: u64) -> bool {
     false
+}
+
+#[cfg(not(windows))]
+pub fn window_size(_hwnd: u64) -> Option<(i32, i32)> {
+    None
 }
 
 #[cfg(not(windows))]

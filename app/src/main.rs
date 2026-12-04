@@ -289,11 +289,20 @@ fn save_clip(app: &AppHandle) {
     std::thread::spawn(move || {
         let state = app.state::<AppState>();
         let job = state.engine.lock().unwrap().clip_job();
+        // Bip de confirmation dès que l'appui est pris en compte (buffer actif) : la
+        // sauvegarde attend ensuite la fin du segment en cours (jusqu'à 2 s) puis assemble
+        // le clip avec ffmpeg, ce qui retardait le bip de plusieurs secondes. Un échec
+        // ultérieur joue toujours le son d'erreur.
+        // Sur son propre fil : la lecture du son est bloquante et ne doit pas décaler
+        // l'instant de l'appui, qui fixe la fin du clip.
+        if job.is_ok() {
+            let a = app.clone();
+            std::thread::spawn(move || beep(&a, true));
+        }
         let result = job.and_then(|j| j.run());
         state.saving.store(false, Ordering::SeqCst);
         match result {
             Ok(info) => {
-                beep(&app, true);
                 let _ = app.emit("clip-saved", &info);
             }
             Err(e) => {
