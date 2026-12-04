@@ -494,6 +494,10 @@ mod win32 {
         pub fn GetMonitorInfoW(monitor: isize, info: *mut MonitorInfo) -> i32;
         pub fn EnumDisplayMonitors(hdc: isize, clip: *const Rect, callback: MonitorEnumProc, data: isize) -> i32;
     }
+    #[link(name = "shell32")]
+    extern "system" {
+        pub fn SHQueryUserNotificationState(state: *mut i32) -> i32;
+    }
 }
 
 #[cfg(windows)]
@@ -536,6 +540,23 @@ pub fn window_minimized(hwnd: u64) -> bool {
     unsafe { win32::IsIconic(hwnd as isize) != 0 }
 }
 
+/// Une application Direct3D est-elle en plein écran exclusif ? La capture de sa fenêtre
+/// (Windows Graphics Capture) ne reçoit alors plus d'images : vidéo figée, cadrée sur
+/// l'ancienne taille de l'écran. La capture de l'écran, elle, fonctionne.
+#[cfg(windows)]
+pub fn exclusive_fullscreen() -> bool {
+    // QUNS_RUNNING_D3D_FULL_SCREEN
+    let mut state = 0i32;
+    unsafe { win32::SHQueryUserNotificationState(&mut state) == 0 && state == 3 }
+}
+
+/// Taille de la fenêtre (largeur, hauteur), pour relancer la capture quand elle change.
+#[cfg(windows)]
+pub fn window_size(hwnd: u64) -> Option<(i32, i32)> {
+    let mut r = win32::Rect::default();
+    (unsafe { win32::GetWindowRect(hwnd as isize, &mut r) } != 0).then(|| (r.right - r.left, r.bottom - r.top))
+}
+
 /// Position et taille (x, y, largeur, hauteur) d'un écran ; 0 = écran principal.
 #[cfg(windows)]
 pub fn monitor_rect(index: u32) -> Option<(i32, i32, i32, i32)> {
@@ -571,6 +592,16 @@ pub fn window_alive(_hwnd: u64) -> bool {
 #[cfg(not(windows))]
 pub fn window_minimized(_hwnd: u64) -> bool {
     false
+}
+
+#[cfg(not(windows))]
+pub fn exclusive_fullscreen() -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+pub fn window_size(_hwnd: u64) -> Option<(i32, i32)> {
+    None
 }
 
 #[cfg(not(windows))]

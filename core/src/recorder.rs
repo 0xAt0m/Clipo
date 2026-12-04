@@ -96,7 +96,8 @@ impl Recorder {
                 let usable = h != 0
                     && h != bad
                     && crate::capture::window_alive(h)
-                    && !crate::capture::window_minimized(h);
+                    && !crate::capture::window_minimized(h)
+                    && !crate::capture::exclusive_fullscreen();
                 if usable { h } else { 0 }
             };
             while !stop2.load(Ordering::Relaxed) {
@@ -111,6 +112,17 @@ impl Recorder {
                         continue;
                     }
                 };
+                // Taille de la source au lancement : ffmpeg la garde jusqu'au bout. Si le jeu
+                // change la définition de l'écran (plein écran en 4K sur un écran 1440p, par
+                // exemple), l'image serait cadrée dans un coin ou figée : on relance.
+                let size_of = |hwnd: u64| {
+                    if hwnd != 0 {
+                        crate::capture::window_size(hwnd).map(|(w, h)| (0, 0, w, h))
+                    } else {
+                        crate::capture::monitor_rect(cfg.monitor)
+                    }
+                };
+                let size = size_of(hwnd);
                 // Supervision : purge des vieux segments, relance si ffmpeg s'arrête
                 // (changement de résolution, invite UAC, écran verrouillé…).
                 loop {
@@ -118,8 +130,9 @@ impl Recorder {
                         quit(&mut child);
                         break;
                     }
-                    // Le jeu est apparu, a disparu ou a été réduit : nouvelle cible.
-                    if target(bad_hwnd) != hwnd {
+                    // Le jeu est apparu, a disparu, a été réduit ou est passé en plein écran
+                    // exclusif (nouvelle cible), ou la taille de la source a changé.
+                    if target(bad_hwnd) != hwnd || size_of(hwnd) != size {
                         quit(&mut child);
                         break;
                     }
