@@ -237,7 +237,8 @@ impl Engine {
             || old.bitrate_mbps != c.bitrate_mbps
             || old.monitor != c.monitor
             || old.capture_cursor != c.capture_cursor
-            || old.capture_window != c.capture_window;
+            || old.capture_window != c.capture_window
+            || old.capture_method != c.capture_method;
         let apps_changed =
             old.voice_app != c.voice_app || old.game_app != c.game_app || old.soundboard_app != c.soundboard_app;
         let restart = capture_changed
@@ -308,11 +309,10 @@ impl Engine {
         use std::sync::atomic::Ordering;
         let failing = self.recorder.as_ref().map(|r| r.failures.load(Ordering::Relaxed) >= 3).unwrap_or(false);
         let Some(pipe) = self.pipeline else { return };
-        let rank = match pipe.grab {
-            ffmpeg::Grab::Wgc => 0,
-            ffmpeg::Grab::Dda => 1,
-            ffmpeg::Grab::Gdi => return,
-        };
+        if pipe.grab == ffmpeg::Grab::Gdi {
+            return;
+        }
+        let Some(rank) = ffmpeg::grab_order(&self.cfg).iter().position(|g| *g == pipe.grab) else { return };
         if !failing {
             return;
         }

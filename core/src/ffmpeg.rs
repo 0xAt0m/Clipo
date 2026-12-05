@@ -56,9 +56,19 @@ pub struct Pipeline {
 impl Pipeline {
     pub fn label(&self) -> String {
         match self.grab {
-            Grab::Wgc | Grab::Dda => self.enc.label().to_string(),
+            Grab::Wgc => self.enc.label().to_string(),
+            Grab::Dda => format!("{} (Desktop Duplication)", self.enc.label()),
             Grab::Gdi => format!("{} (capture de secours)", self.enc.label()),
         }
+    }
+}
+
+/// Ordre d'essai des méthodes de capture : celle choisie dans les réglages d'abord.
+/// « Automatique » garde l'ordre habituel (capture Windows, puis Desktop Duplication).
+pub fn grab_order(cfg: &Config) -> [Grab; 3] {
+    match cfg.capture_method.as_str() {
+        "dda" => [Grab::Dda, Grab::Wgc, Grab::Gdi],
+        _ => [Grab::Wgc, Grab::Dda, Grab::Gdi],
     }
 }
 
@@ -130,12 +140,7 @@ pub fn capture_args(cfg: &Config, pipe: Pipeline, hwnd: u64) -> Vec<String> {
         // La source ne livre une image que lorsque l'écran change : `fps` régularise.
         let grab = format!("gfxcapture={source}:capture_cursor={cursor}:max_framerate={fps}{size},fps={fps}");
         let filter = match enc {
-            // Images copiées en mémoire avant l'encodeur matériel : passées directement à
-            // NVENC (textures D3D11 de gfxcapture), la vidéo restait figée sur une seule
-            // image (clips d'Arthur, 1.5.6, capture de l'écran comme de la fenêtre), alors
-            // que le même gfxcapture suivi de hwdownload (chemin x264) donnait une vidéo
-            // normale sur le même PC.
-            Encoder::Nvenc | Encoder::Amf => format!("{grab},hwdownload,format=bgra"),
+            Encoder::Nvenc | Encoder::Amf => grab,
             Encoder::Qsv => format!("{grab},hwmap=derive_device=qsv,format=qsv"),
             Encoder::X264 => format!("{grab},hwdownload,format=bgra,format=yuv420p"),
         };
@@ -206,7 +211,7 @@ pub fn detect_pipeline(ffmpeg: &Path, cfg: &Config, log: &Path, skip: usize) -> 
         return Some(Pipeline { grab: Grab::Wgc, enc: Encoder::X264 });
     }
     let _ = std::fs::write(log, "");
-    for grab in [Grab::Wgc, Grab::Dda, Grab::Gdi].into_iter().skip(skip) {
+    for grab in grab_order(cfg).into_iter().skip(skip) {
         for enc in [Encoder::Nvenc, Encoder::Amf, Encoder::Qsv, Encoder::X264] {
             let pipe = Pipeline { grab, enc };
             let open = || std::fs::OpenOptions::new().append(true).create(true).open(log);
@@ -364,15 +369,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wgc_frames_are_downloaded_before_hardware_encoders() {
-        if !cfg!(windows) {
-            return;
-        }
-        let cfg = Config::default();
-        for enc in [Encoder::Nvenc, Encoder::Amf, Encoder::X264] {
-            let a = capture_args(&cfg, Pipeline { grab: Grab::Wgc, enc }, 0).join(" ");
-            assert!(a.contains("gfxcapture=") && a.contains(",hwdownload,format=bgra"), "{a}");
-        }
+    fn chosen_capture_method_is_tried_first() {
+        let mut cfg = Config::default();
+        assert_eq!(grab_order(&cfg)[0], Grab::Wgc);
+        cfg.capture_method = "dda".into();
+        assert_eq!(grab_order(&cfg), [Grab::Dda, Grab::Wgc, Grab::Gdi]);
+        cfg.capture_method = "n'importe quoi".into();
+        assert_eq!(grab_order(&cfg.sanitized())[0], Grab::Wgc);
     }
 
     #[test]

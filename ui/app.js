@@ -1647,6 +1647,7 @@ function fillSettings() {
   $('#s-monitor').value = String(cfg.monitor);
   $('#s-cursor').checked = cfg.capture_cursor;
   $('#s-window').checked = cfg.capture_window;
+  $('#s-method').value = cfg.capture_method || 'auto';
   $('#s-autostart').checked = cfg.autostart;
   $('#s-offset').value = cfg.audio_offset_ms;
   $('#s-offset-val').textContent = `${cfg.audio_offset_ms} ms`;
@@ -1716,6 +1717,7 @@ function bindSettings() {
   on('#s-monitor', 'monitor', e => Number(e.value));
   on('#s-cursor', 'capture_cursor', e => e.checked);
   on('#s-window', 'capture_window', e => e.checked);
+  on('#s-method', 'capture_method', e => e.value);
   $('#s-diag').onclick = e => { e.preventDefault(); openDiagnostics(); };
   on('#s-autostart', 'autostart', e => e.checked);
   on('#s-offset', 'audio_offset_ms', e => Number(e.value));
