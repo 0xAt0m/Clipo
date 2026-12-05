@@ -397,6 +397,7 @@ pub fn inspect(path: &Path) -> Result<Manifest, String> {
 pub fn merge_config(current: &Config, mut imported: Config, mics: &[String], sound: Option<String>) -> Config {
     imported.clips_dir = current.clips_dir.clone();
     imported.monitor = current.monitor;
+    imported.capture_method = current.capture_method.clone();
     let mic_ok = ["default", "none"].contains(&imported.mic.as_str()) || mics.iter().any(|m| m == &imported.mic);
     if !mic_ok {
         imported.mic = current.mic.clone();
