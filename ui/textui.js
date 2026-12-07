@@ -958,8 +958,8 @@ function selectedWords(gp, inp) {
 // Menu « Attribuer à… » (clic droit sur un sous-titre) : voix du clip, voix mémorisées
 // absentes du clip, nouvelle voix.
 function voiceMenu(ev, title, cur, onPick, opts = {}) {
-  ev.preventDefault();
-  ev.stopPropagation();
+  ev.preventDefault?.();
+  ev.stopPropagation?.();
   const S = ed.project.subs;
   document.querySelector('.vmenu')?.remove();
   const m = el('div', 'vmenu');
@@ -1067,7 +1067,7 @@ function paintSubs(progressOnly) {
   if (progressOnly && bar && job) {
     bar.querySelector('i').style.width = `${Math.round(job.p * 100)}%`;
     $('#subs-progress-text').textContent = job.text;
-    const lab = $('#tl-sub-lane .sublabel');
+    const lab = $('#tl-subs .sublabel');
     if (lab) lab.textContent = job.text;
     return;
   }
@@ -1100,7 +1100,10 @@ function subsInspector(body) {
     if (m && !m.installed) body.append(el('p', 'note', `Premier usage : le modèle « ${m.label} » (${m.note.split(' · ')[0]}) sera téléchargé une fois.`));
     const go = el('button', 'btn primary', 'Générer les sous-titres');
     go.onclick = generateSubs;
-    body.append(go);
+    const own = el('button', 'btn', 'Les écrire moi-même');
+    own.title = 'Ajoute un premier sous-titre à la tête de lecture (raccourci T, ou clic droit sur la vidéo ou la timeline)';
+    own.onclick = () => insertSub(null);
+    body.append(go, own);
     return;
   }
   let pushed = false;
@@ -1397,51 +1400,98 @@ function subsInspector(body) {
   body.append(acts);
 }
 
-// Ligne « Sous-titres » de la timeline.
+// Sous-titres de la timeline : une ligne par voix, pour lire et ajuster séparément
+// des voix qui parlent en même temps.
 function renderSubsRow(L, pct) {
-  const row = $('#tl-sub-row');
-  const lane = $('#tl-sub-lane');
-  if (!row || !lane) return;
+  const box = $('#tl-subs');
+  if (!box) return;
   const S = ed.project.subs;
   const job = subJobs.get(ed.clip.path);
   syncTracksFromProfiles(S);
-  row.hidden = !S && !job;
-  lane.textContent = '';
-  if (job) lane.append(el('span', 'sublabel', job.text));
+  box.textContent = '';
+  if (!S && !job) return;
+  const W = $('#tl-pieces').clientWidth || 1;
+  const voices = S?.tracks?.length ? S.tracks : [{ name: 'Sous-titres', color: '#7c4dff' }];
+  const lanes = voices.map((t, k) => {
+    const row = el('div', 'tl-row sub-row' + (S && (!S.enabled || t.off) ? ' off' : ''));
+    row.style.setProperty('--c', t.color || '#7c4dff');
+    const gut = el('div', 'gut');
+    const nm = el('span', 'tname', t.name);
+    nm.title = S ? `Sous-titres de ${t.name}${t.off ? ' (masqués)' : ''}` : 'Sous-titres';
+    gut.append(el('i', 'vdot'), nm);
+    if (S) {
+      const add = el('button', 'ico add', '+');
+      add.title = `Ajouter un sous-titre de ${t.name} à la tête de lecture`;
+      add.onclick = () => insertSub(k);
+      gut.append(add);
+    }
+    const lane = el('div', 'lane subs');
+    lane.dataset.spk = k;
+    if (k === 0 && job) lane.append(el('span', 'sublabel', job.text));
+    if (S) {
+      lane.title = `Double-clic : ajouter un sous-titre de ${t.name} ici · clic droit : plus d'actions`;
+      lane.ondblclick = ev => { if (ev.target === lane) insertSub(k, timeOf(trameX(ev, L), L)); };
+      lane.oncontextmenu = ev => {
+        if (ev.target !== lane) return;
+        const tt = timeOf(trameX(ev, L), L);
+        pause();
+        seek(tt);
+        ctxMenu(ev, [{ head: `${t.name} · ${fmt(tt)}` }, ...subInsertItems(tt, k), { label: 'Ajouter un texte ici', run: () => addText() }]);
+      };
+    }
+    row.append(gut, lane);
+    box.append(row);
+    return lane;
+  });
   if (!S) return;
-  row.classList.toggle('off', !S.enabled);
   for (const gp of S.groups) {
     const s = srcToMontage(gp.start);
     if (s == null) continue;
     const e = srcToMontage(Math.max(gp.start, gp.end - 0.001)) ?? s + 0.3;
+    const lane = lanes[gp.spk || 0] || lanes[0];
     const b = el('div', 'subbar' + (ed.sel?.type === 'subs' ? ' sel' : ''));
+    b.dataset.id = gp.id;
     const x0 = dispOf(s, false, L), x1 = dispOf(Math.max(e, s + 0.05), true, L);
     b.style.left = pct(x0);
     b.style.width = pct(Math.max(0.05, x1 - x0));
-    b.style.setProperty('--c', S.tracks?.[gp.spk || 0]?.color || '#7c4dff');
-    if (S.tracks?.[gp.spk || 0]?.off) b.style.opacity = 0.3;
-    b.title = gp.words.map(w => w.text).join(' ') + ' · glisser pour déplacer, tirer un bord pour la durée, clic droit pour changer de voix';
+    // Sous-titre très court : les poignées passent à l'extérieur, toute la barre sert à le déplacer.
+    if (((x1 - x0) / L.D) * W < 26) b.classList.add('narrow');
+    const text = gp.words.map(w => w.text).join(' ');
+    if (((x1 - x0) / L.D) * W > 40) b.append(el('span', 'subtxt', text));
+    b.title = text + ' · glisser pour déplacer, tirer un bord pour la durée, double-clic pour modifier, clic droit pour plus d\'actions';
     b.oncontextmenu = ev => {
       ed.subLine = gp.id;
-      if (ed.sel?.type !== 'subs') select({ type: 'subs' });
-      voiceMenu(ev, 'Cette ligne est dite par…', gp.spk || 0, v => pickLineVoice(gp, v));
+      if (ed.sel?.type !== 'subs') select({ type: 'subs' }); else renderTimeline();
+      pause();
+      const p = ptOf(ev);
+      ctxMenu(ev, [
+        { head: `« ${text.slice(0, 40)} »` },
+        { label: 'Modifier le texte', run: () => editSubText(gp.id) },
+        { label: 'Changer de voix…', run: () => voiceMenu(p, 'Cette ligne est dite par…', gp.spk || 0, v => pickLineVoice(gp, v)) },
+        { label: 'Aller au début', run: () => { const t0 = srcToMontage(gp.start); if (t0 != null) seek(t0 + 0.01); } },
+        { label: 'Ajouter un sous-titre juste après', run: () => { const t1 = srcToMontage(Math.max(gp.start, gp.end - 0.001)); insertSub(gp.spk || 0, (t1 ?? s) + 0.05); } },
+        { sep: true },
+        { label: 'Supprimer ce sous-titre', danger: true, run: () => { mutate(() => { S.groups = S.groups.filter(g => g.id !== gp.id); }); refreshSubsPanel(); } },
+      ]);
     };
+    b.ondblclick = ev => { ev.stopPropagation(); editSubText(gp.id); };
     if (gp.id === ed.subLine && ed.sel?.type === 'subs') b.classList.add('cur');
     const gl = el('div', 'grip l'), gr = el('div', 'grip');
     b.append(gl, gr);
     b.onpointerdown = ev => {
+      if (ev.button === 2) return;
       ev.stopPropagation();
       const mode = ev.target === gl ? 'l' : ev.target === gr ? 'r' : 'm';
-      const x0 = ev.clientX, w = lane.clientWidth, D = L.D;
+      const cx = ev.clientX, w = lane.clientWidth, D = L.D;
       const a0 = gp.start, e0 = gp.end;
       let pushed = false;
       ed.subLine = gp.id;
       if (ed.sel?.type !== 'subs') select({ type: 'subs' }); else { paintTiming?.(); renderTimeline(); }
       seek(s + 0.01);
       drag(ev, e2 => {
-        if (!pushed && Math.abs(e2.clientX - x0) < 3) return;
+        if (!pushed && Math.abs(e2.clientX - cx) < 3) return;
         if (!pushed) { snapshot(); pushed = true; }
-        const dt = Math.round(((e2.clientX - x0) / w) * D * 20) / 20;
+        const dt = Math.round(((e2.clientX - cx) / w) * D * 20) / 20;
         if (mode === 'l') retimeLine(gp, Math.min(a0 + dt, e0 - 0.2), e0);
         else if (mode === 'r') retimeLine(gp, a0, Math.max(e0 + dt, a0 + 0.2));
         else retimeLine(gp, Math.max(0, a0 + dt), Math.max(0, a0 + dt) + (e0 - a0));
@@ -1459,15 +1509,161 @@ function renderSubsRow(L, pct) {
   }
 }
 
+// ── Ajout de sous-titres à la main
+
+// Sous-titres vides (sans transcription), pour écrire soi-même : une voix par piste.
+function ensureSubs() {
+  if (ed.project.subs) return ed.project.subs;
+  const lay = subLayout();
+  const me = myProfile();
+  const tracks = subtitleTracks(ed.clip).map(t => {
+    const { friends, ...rest } = t;
+    return t.me && me ? { ...rest, profile: me.id, name: me.name, color: me.color } : rest;
+  });
+  ed.project.subs = {
+    enabled: true, x: lay.x, y: lay.y, maxWords: lay.maxWords, manual: true,
+    style: cfg.subtitle_style && typeof cfg.subtitle_style === 'object' ? cfg.subtitle_style : { ...BUILTIN_PRESETS[2].style },
+    tracks, groups: [],
+  };
+  return ed.project.subs;
+}
+
+let lastSubSpk = 0;
+
+// Entrées « Ajouter un sous-titre ici » d'un menu : une par voix (celle de la ligne cliquée en premier).
+function subInsertItems(t, first) {
+  const S = ed.project.subs;
+  const voices = S?.tracks?.length ? S.tracks : subtitleTracks(ed.clip).map(v => (v.me && myProfile() ? { ...v, name: myProfile().name, color: myProfile().color } : v));
+  const key = prettyKey(editorKeys().addSub);
+  if (voices.length < 2) return [{ label: 'Ajouter un sous-titre ici', key, run: () => insertSub(0, t) }];
+  const order = voices.map((v, k) => k);
+  const top = first ?? Math.min(lastSubSpk, voices.length - 1);
+  order.sort((a, b) => (a === top ? -1 : b === top ? 1 : a - b));
+  return [
+    { sep: 'Ajouter un sous-titre ici' },
+    ...order.map(k => ({ label: voices[k].name, color: voices[k].color, key: k === top ? key : '', run: () => insertSub(k, t) })),
+    { sep: true },
+  ];
+}
+
+// Ajoute un sous-titre de la voix `spk` (null : la dernière utilisée) à l'instant `at`
+// du montage, puis ouvre tout de suite sa saisie.
+function insertSub(spk, at = ed?.T) {
+  if (!ed) return;
+  const loc = locate(at);
+  if (loc.p.src) { toast('Les sous-titres se placent sur le clip principal, pas sur une vidéo insérée.'); return; }
+  pause();
+  const created = !ed.project.subs;
+  let gp = null;
+  mutate(() => {
+    const S = ensureSubs();
+    const n = S.tracks?.length || 1;
+    spk = clamp(spk ?? lastSubSpk, 0, n - 1);
+    const t = loc.local;
+    let end = Math.min(t + 1.5, ed.duration);
+    // Sans empiéter sur la ligne suivante de la même voix.
+    const next = S.groups.filter(g => (g.spk || 0) === spk && g.start > t + 0.05).map(g => g.start);
+    if (next.length) end = Math.max(t + 0.3, Math.min(end, Math.min(...next) - 0.02));
+    end = Math.max(end, t + 0.2);
+    gp = { id: uid(), spk, start: t, end, manual: true, words: [{ text: '…', start: t, end, p: 1, spk }] };
+    S.groups.push(gp);
+    S.groups.sort((a, b) => a.start - b.start);
+    ed.subLine = gp.id;
+  });
+  lastSubSpk = spk;
+  seek(at);
+  refreshSubsPanel();
+  editSubText(gp.id, { fresh: true, created });
+}
+
+// Le panneau des sous-titres, s'il est ouvert, reprend la liste des lignes.
+function refreshSubsPanel() {
+  if (ed?.sel?.type !== 'subs') return;
+  $('#inspector').dataset.id = '';
+  renderInspector();
+}
+
+// Saisie du texte d'un sous-titre directement sur la timeline (Entrée valide, Échap annule).
+// Une fois validée, le clavier revient à l'éditeur (Espace = lecture).
+function editSubText(id, opts = {}) {
+  document.querySelector('.inline-edit')?.remove();
+  const S = ed?.project.subs;
+  const gp = S?.groups.find(g => g.id === id);
+  if (!gp) return;
+  const bar = document.querySelector(`#tl-subs .subbar[data-id="${id}"]`);
+  const box = el('div', 'inline-edit');
+  const voice = S.tracks?.[gp.spk || 0];
+  if (voice) box.style.setProperty('--c', voice.color);
+  const lab = el('span', null, voice?.name || 'Sous-titre');
+  const input = el('input');
+  input.type = 'text';
+  input.value = opts.fresh ? '' : gp.words.map(w => w.text).join(' ');
+  input.placeholder = 'Texte du sous-titre · Entrée pour valider';
+  input.spellcheck = true;
+  box.append(lab, input);
+  document.body.append(box);
+  const r = bar?.getBoundingClientRect() || $('#stage').getBoundingClientRect();
+  const w = 340;
+  box.style.left = `${clamp(r.left + (bar ? 0 : r.width / 2 - w / 2), 6, innerWidth - w - 6)}px`;
+  box.style.top = `${clamp(bar ? r.top - 40 : r.bottom - 60, 6, innerHeight - 46)}px`;
+  box.style.width = `${w}px`;
+  let done = false;
+  const finish = save => {
+    if (done) return;
+    done = true;
+    box.remove();
+    const S2 = ed?.project.subs;
+    const g = S2?.groups.find(x => x.id === id);
+    if (!g) return;
+    const v = input.value.trim();
+    if (!save || !v) {
+      // Nouveau sous-titre laissé vide : il disparaît (et les sous-titres créés pour lui).
+      if (opts.fresh) {
+        S2.groups = S2.groups.filter(x => x.id !== id);
+        if (opts.created && !S2.groups.length) { delete ed.project.subs; if (ed.sel?.type === 'subs') ed.sel = { type: 'subs' }; }
+        changed();
+        refreshSubsPanel();
+      }
+      return;
+    }
+    const words = g.manual ? retimeManual(g, v) : retime(g, v);
+    if (!words) return;
+    if (!opts.fresh) snapshot();
+    g.words = words;
+    if (!g.manual) g.end = Math.max(g.end, words[words.length - 1].end);
+    changed();
+    refreshSubsPanel();
+  };
+  input.onkeydown = e => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+  };
+  input.onblur = () => finish(true);
+  input.focus();
+  input.select();
+}
+
 // Glisser les sous-titres sur l'image pour les placer.
 function bindSubsHit() {
   const hit = $('#subs-hit');
   hit.oncontextmenu = e => {
     const gp = subLineAt();
     if (!gp) return;
+    pause();
     select({ type: 'subs' });
     ed.subLine = gp.id;
-    voiceMenu(e, `« ${gp.words.map(w => w.text).join(' ')} » est dit par…`, gp.spk || 0, v => pickLineVoice(gp, v));
+    const p = ptOf(e);
+    const text = gp.words.map(w => w.text).join(' ');
+    ctxMenu(e, [
+      { head: `« ${text.slice(0, 40)} »` },
+      { label: 'Modifier le texte', run: () => editSubText(gp.id) },
+      { label: 'Changer de voix…', run: () => voiceMenu(p, `« ${text} » est dit par…`, gp.spk || 0, v => pickLineVoice(gp, v)) },
+      { label: 'Supprimer ce sous-titre', danger: true, run: () => { mutate(() => { ed.project.subs.groups = ed.project.subs.groups.filter(g => g.id !== gp.id); }); refreshSubsPanel(); } },
+      { sep: true },
+      ...subInsertItems(ed.T),
+      { label: 'Ajouter un texte ici', run: () => addText() },
+    ]);
   };
   hit.onpointerdown = e => {
     if (e.button === 2) return;

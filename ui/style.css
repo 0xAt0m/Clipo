@@ -298,11 +298,23 @@ input[type=number] { width: 78px; }
 .lane.subs { height: 20px; display: block; }
 .subbar { position: absolute; top: 2px; bottom: 2px; border-radius: 4px; background: color-mix(in srgb, var(--c) 55%, #1d1d23); border: 1px solid color-mix(in srgb, var(--c) 80%, #000); min-width: 3px; cursor: pointer; }
 .subbar.sel { box-shadow: 0 0 0 1px var(--accent); }
-#tl-sub-row.off .subbar { opacity: .35; }
-#tl-sub-row { margin-top: 5px; }
+#tl-subs { display: flex; flex-direction: column; gap: 3px; margin-top: 5px; }
+#tl-subs:empty { display: none; }
+.sub-row.off .subbar { opacity: .35; }
+.sub-row .gut .vdot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c); margin: 0 2px 0 1px; }
+.sub-row .gut .tname { flex: 1 1 auto; }
+.sub-row .gut .add { flex: none; width: 22px; height: 20px; padding: 0; font-size: 15px; line-height: 1; }
+.sub-row .lane.subs { background: color-mix(in srgb, var(--c) 7%, transparent); border-radius: 4px; }
+.subbar .subtxt { position: absolute; inset: 0 7px; font-size: 10px; line-height: 14px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+/* Très court : poignées à l'extérieur, la barre entière se déplace. */
+.subbar.narrow { min-width: 8px; cursor: grab; }
+.subbar.narrow .grip { right: -7px; width: 7px; }
+.subbar.narrow .grip.l { left: -7px; right: auto; }
+.subbar.narrow .grip::after, .ovbar.narrow .grip::after { content: ''; position: absolute; top: 25%; bottom: 25%; left: 3px; width: 1px; background: color-mix(in srgb, var(--c, #888) 80%, #fff); opacity: .7; }
+.ovbar.narrow { overflow: visible; color: transparent; }
+.ovbar.narrow .grip { right: -8px; width: 8px; }
 .sublabel { font-size: 11px; color: var(--muted); padding: 2px 6px; white-space: nowrap; }
 .sheet-body h3 small { text-transform: none; letter-spacing: 0; font-weight: 400; margin-left: 6px; color: #f5b83d; }
-#tl-sub-row .gut .tname { flex-basis: auto; }
 .fontitem, .fontcat { flex: none; }
 
 /* Pipette */
@@ -355,3 +367,39 @@ input[type=number] { width: 78px; }
 .screenpick b { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 62px; }
 .checks label > span small { display: block; margin-top: 2px; }
 .checks label > input { flex: none; }
+
+/* Menus contextuels */
+.vmenu .vmitem i.none { visibility: hidden; border: 0; }
+.vmenu .vmitem kbd { margin-left: auto; font-size: 10px; padding: 0 5px; color: var(--muted); }
+.vmenu .vmitem.danger { color: #ff7b6b; }
+.vmenu .vmitem:disabled { opacity: .4; cursor: default; }
+.vmenu .vmsep:empty { padding: 0; margin: 3px 0; }
+.gamemenu input { width: calc(100% - 8px); margin: 0 4px 4px; height: 28px; }
+
+/* Saisie d'un sous-titre sur la timeline */
+.inline-edit { position: fixed; z-index: 1001; display: flex; align-items: center; gap: 6px; padding: 5px 6px 5px 10px; background: var(--panel); border: 1px solid var(--c, var(--accent)); border-radius: 8px; box-shadow: 0 8px 28px rgba(0,0,0,.5); }
+.inline-edit span { flex: none; font-size: 11px; font-weight: 600; color: var(--c, var(--muted)); white-space: nowrap; }
+.inline-edit input { flex: 1; min-width: 0; height: 28px; }
+
+/* Passages muets d'une piste */
+.wave .mute { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, rgba(255, 92, 56, .32) 0 5px, rgba(20, 20, 26, .55) 5px 10px); border: 1px solid rgba(255, 92, 56, .8); border-radius: 4px; cursor: grab; min-width: 6px; }
+.wave .mute span { position: absolute; left: 6px; top: 50%; transform: translateY(-50%); font-size: 10px; font-weight: 600; color: #ffd2c6; pointer-events: none; text-transform: uppercase; letter-spacing: .04em; }
+.wave .mute .grip { position: absolute; top: 0; bottom: 0; width: 6px; cursor: ew-resize; }
+.wave .mute .grip.l { left: 0; }
+.wave .mute .grip.r { right: 0; }
+
+/* Bibliothèque : recherche et jeux */
+.lib-bar { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
+.lib-bar input[type=search] { height: 36px; max-width: 460px; font-size: 14px; padding: 0 12px; }
+.lib-games { display: flex; flex-wrap: wrap; gap: 6px; }
+.lib-games:empty { display: none; }
+.gfilter { appearance: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: 12px/1 inherit; cursor: pointer; }
+.gfilter small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.gfilter:hover { border-color: #44444f; }
+.gfilter.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--panel)); }
+.empty.small { padding: 30px 0; }
+.empty.small a { color: var(--accent-2); cursor: pointer; }
+.gametag, .gamechip { appearance: none; display: inline-block; max-width: 100%; margin-top: 4px; padding: 2px 8px; border-radius: 999px; border: 1px solid #3a3a46; background: #22222a; color: var(--text); font: 11px/1.4 inherit; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gametag:hover, .gamechip:hover { border-color: var(--accent); }
+.gametag.none, .gamechip.none { color: var(--muted); border-style: dashed; }
+.gamechip { margin-top: 0; font-size: 12px; padding: 3px 10px; max-width: 220px; }

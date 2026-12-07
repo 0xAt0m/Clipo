@@ -56,9 +56,19 @@ pub struct Pipeline {
 impl Pipeline {
     pub fn label(&self) -> String {
         match self.grab {
-            Grab::Wgc | Grab::Dda => self.enc.label().to_string(),
+            Grab::Wgc => self.enc.label().to_string(),
+            Grab::Dda => format!("{} (Desktop Duplication)", self.enc.label()),
             Grab::Gdi => format!("{} (capture de secours)", self.enc.label()),
         }
+    }
+}
+
+/// Ordre d'essai des méthodes de capture : celle choisie dans les réglages d'abord.
+/// « Automatique » garde l'ordre habituel (capture Windows, puis Desktop Duplication).
+pub fn grab_order(cfg: &Config) -> [Grab; 3] {
+    match cfg.capture_method.as_str() {
+        "dda" => [Grab::Dda, Grab::Wgc, Grab::Gdi],
+        _ => [Grab::Wgc, Grab::Dda, Grab::Gdi],
     }
 }
 
@@ -201,7 +211,7 @@ pub fn detect_pipeline(ffmpeg: &Path, cfg: &Config, log: &Path, skip: usize) -> 
         return Some(Pipeline { grab: Grab::Wgc, enc: Encoder::X264 });
     }
     let _ = std::fs::write(log, "");
-    for grab in [Grab::Wgc, Grab::Dda, Grab::Gdi].into_iter().skip(skip) {
+    for grab in grab_order(cfg).into_iter().skip(skip) {
         for enc in [Encoder::Nvenc, Encoder::Amf, Encoder::Qsv, Encoder::X264] {
             let pipe = Pipeline { grab, enc };
             let open = || std::fs::OpenOptions::new().append(true).create(true).open(log);
@@ -357,6 +367,16 @@ pub fn waveform(ffmpeg: &Path, file: &Path, stream: u32, per_sec: u32) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chosen_capture_method_is_tried_first() {
+        let mut cfg = Config::default();
+        assert_eq!(grab_order(&cfg)[0], Grab::Wgc);
+        cfg.capture_method = "dda".into();
+        assert_eq!(grab_order(&cfg), [Grab::Dda, Grab::Wgc, Grab::Gdi]);
+        cfg.capture_method = "n'importe quoi".into();
+        assert_eq!(grab_order(&cfg.sanitized())[0], Grab::Wgc);
+    }
 
     #[test]
     fn nvidia_driver_hint() {

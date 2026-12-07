@@ -19,6 +19,9 @@ pub struct Config {
     pub capture_cursor: bool,
     /// Capturer uniquement la fenêtre du jeu détecté (sinon l'écran entier).
     pub capture_window: bool,
+    /// Méthode de capture choisie : "auto" (capture Windows d'abord), "wgc" ou "dda"
+    /// (Desktop Duplication, écran seulement).
+    pub capture_method: String,
     /// Exécutable de l'application vocale isolée sur sa propre piste.
     pub voice_app: String,
     /// Jeu isolé sur sa piste : "auto" (application en plein écran) ou nom d'exécutable.
@@ -108,6 +111,7 @@ impl Default for Config {
             monitor: 0,
             capture_cursor: true,
             capture_window: true,
+            capture_method: "auto".into(),
             voice_app: "Discord.exe".into(),
             game_app: "auto".into(),
             mic: "default".into(),
@@ -195,10 +199,17 @@ impl Config {
         }
         let label = self.soundboard_label.trim();
         self.soundboard_label = if label.is_empty() { "Soundboard".into() } else { label.chars().take(24).collect() };
+        if !["auto", "wgc", "dda"].contains(&self.capture_method.as_str()) {
+            self.capture_method = "auto".into();
+        }
         if self.game_app.trim().is_empty() {
             self.game_app = "auto".into();
         }
-        if !["original", "10", "50", "100"].contains(&self.export_preset.as_str()) {
+        // Discord accepte 20 Mo sans Nitro : l'ancien préréglage 10 Mo devient 20 Mo.
+        if self.export_preset == "10" {
+            self.export_preset = "20".into();
+        }
+        if !["original", "20", "50", "100"].contains(&self.export_preset.as_str()) {
             self.export_preset = "100".into();
         }
         if self.hotkey.trim().is_empty() {

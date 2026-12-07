@@ -30,7 +30,12 @@
 
 <!-- Bibliothèque -->
 <main id="library">
+  <div id="lib-bar" class="lib-bar" hidden>
+    <input type="search" id="lib-search" placeholder="Rechercher un clip (nom, jeu, date)…" spellcheck="false" autocomplete="off">
+    <div id="lib-games" class="lib-games"></div>
+  </div>
   <div id="grid" class="grid"></div>
+  <div id="lib-none" class="empty small" hidden><p>Aucun clip ne correspond. <a id="lib-clear">Tout afficher</a></p></div>
   <div id="empty" class="empty" hidden>
     <h2>Aucun clip pour l'instant</h2>
     <p>En jeu, appuyez sur <kbd id="empty-key">Alt + F10</kbd> pour garder <span id="empty-len">les 60 dernières secondes</span>.</p>
@@ -42,6 +47,7 @@
   <div class="ed-head">
     <button id="ed-back" class="btn ghost">← Clips</button>
     <h1 id="ed-title"></h1>
+    <button id="ed-game" class="gamechip" title="Jeu du clip : cliquer pour le changer"></button>
     <div class="spacer"></div>
     <button id="ed-delete" class="btn danger ghost" title="Supprimer ce clip">Supprimer le clip</button>
     <button id="ed-audio" class="btn" title="Extraire une ou plusieurs pistes audio, montage appliqué">Extraire l'audio</button>
@@ -75,6 +81,7 @@
     <button id="t-redo" class="btn" title="Rétablir (Ctrl+Y)">Rétablir</button>
     <div class="spacer"></div>
     <button id="t-subs" class="btn" title="Sous-titres automatiques (transcription locale)">Sous-titres</button>
+    <button id="t-sub" class="btn" title="Ajouter un sous-titre à la tête de lecture (T)">+ Sous-titre</button>
     <button id="t-text" class="btn">+ Texte</button>
     <button id="t-image" class="btn">+ Image</button>
     <button id="t-video" class="btn">+ Vidéo</button>
@@ -83,10 +90,10 @@
     <div class="tl-row"><div class="gut"><span class="tname">Vidéo</span></div><div id="tl-pieces" class="lane pieces"></div></div>
     <div id="tl-waves"></div>
     <div class="tl-row" id="tl-ov-row" hidden><div class="gut"><span class="tname">Calques</span></div><div id="tl-overlays" class="lane ovs"></div></div>
-    <div class="tl-row" id="tl-sub-row" hidden><div class="gut"><span class="tname">Sous-titres</span></div><div id="tl-sub-lane" class="lane subs"></div></div>
+    <div id="tl-subs"></div>
     <div id="playhead"></div>
   </div>
-  <p class="hint">Glissez un bord d'un morceau pour ajuster son début ou sa fin : la trame ne bouge pas, les parties retirées restent hachurées. Pour retirer un passage : <b>Couper</b> <kbd data-key="split">S</kbd> avant et après, cliquer le morceau, <b>Supprimer</b> <kbd data-key="delete">C</kbd>. <kbd data-key="back">Échap</kbd> revient aux clips.</p>
+  <p class="hint">Glissez un bord d'un morceau pour ajuster son début ou sa fin : la trame ne bouge pas, les parties retirées restent hachurées. Pour retirer un passage : <b>Couper</b> <kbd data-key="split">S</kbd> avant et après, cliquer le morceau, <b>Supprimer</b> <kbd data-key="delete">C</kbd>. <b>Clic droit</b> sur la vidéo, une piste ou les sous-titres : ajouter un sous-titre, couper le son d'une piste sur un passage… <kbd data-key="back">Échap</kbd> revient aux clips.</p>
 </main>
 
 <!-- Réglages -->
@@ -162,6 +169,8 @@
       <label class="row"><span>Images par seconde</span>
         <select id="s-fps"><option value="60">60</option><option value="30">30</option></select></label>
       <label class="row"><span>Qualité <small id="s-bitrate-val"></small></span><input type="range" id="s-bitrate" min="4" max="50" step="1"></label>
+      <label class="row"><span>Méthode de capture <small>Desktop Duplication : écran entier seulement</small></span>
+        <select id="s-method"><option value="auto">Automatique</option><option value="wgc">Capture Windows</option><option value="dda">Desktop Duplication</option></select></label>
       <label class="row"><span>Capturer la fenêtre du jeu <small>sinon, ou sans jeu détecté : l'écran ci-dessous</small></span><input type="checkbox" id="s-window"></label>
       <label class="row"><span>Écran</span>
         <select id="s-monitor"><option value="0">Principal</option><option value="1">Écran 2</option><option value="2">Écran 3</option></select></label>
@@ -217,7 +226,7 @@
       <button class="preset" data-preset="original"><b>Original</b><small>Qualité maximale</small></button>
       <button class="preset" data-preset="100"><b>100 Mo</b><small>Très bonne qualité</small></button>
       <button class="preset" data-preset="50"><b>50 Mo</b><small>Bonne qualité</small></button>
-      <button class="preset" data-preset="10"><b>10 Mo</b><small>Partage Discord</small></button>
+      <button class="preset" data-preset="20"><b>20 Mo</b><small>Partage Discord (sans Nitro)</small></button>
     </div>
     <div class="actions-row"><button class="btn" data-close>Annuler</button><button id="export-go" class="btn primary">Préparer le fichier</button></div>
   </div>
