@@ -16,6 +16,8 @@ pub struct Apps {
     /// PID du jeu détecté (0 = aucun jeu).
     pub game_pid: AtomicU32,
     pub game_name: Mutex<String>,
+    /// Nom lisible du jeu (dossier du lanceur, titre de fenêtre…), rangé avec les clips.
+    pub game_label: Mutex<String>,
     /// Fenêtre du jeu (0 = aucune).
     pub game_hwnd: Arc<AtomicU64>,
     /// PID racine de la soundboard (0 = fermée).
@@ -38,6 +40,15 @@ impl Apps {
             return None;
         }
         Some(self.game_name.lock().unwrap().clone())
+    }
+
+    /// Nom lisible du jeu en cours, pour ranger les clips par jeu.
+    pub fn game_label(&self) -> Option<String> {
+        if self.game_pid.load(Ordering::Relaxed) == 0 {
+            return None;
+        }
+        let l = self.game_label.lock().unwrap().clone();
+        (!l.trim().is_empty()).then_some(l)
     }
 
     pub fn voice_detected(&self) -> bool {
@@ -145,12 +156,14 @@ fn stem_of(name: &str) -> String {
 /// (Steam, Ubisoft Connect, Epic, Battle.net, Riot, EA…) ou qui occupe tout l'écran.
 /// Il reste « le jeu » tant qu'il tourne, même si l'on passe sur une autre fenêtre.
 fn watch_apps(shared: Arc<Apps>, stop: Arc<AtomicBool>, voice_exe: String, game_exe: String, board_exe: String) {
-    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
     let Ok(mut sys) = System::new() else { return };
     let voice = stem_of(&voice_exe);
     let board = stem_of(&board_exe);
     let game = stem_of(&game_exe);
     let auto = game.is_empty() || game == "auto";
+    // Jeu dont le nom lisible est connu, et fenêtre qui a servi à le trouver.
+    let mut labelled: (u32, u64) = (0, 0);
     while !stop.load(Ordering::Relaxed) {
         sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
         let name_of = |pid: u32| sys.process(Pid::from_u32(pid)).map(|p| stem_of(&p.name().to_string_lossy()));
@@ -230,6 +243,24 @@ fn watch_apps(shared: Arc<Apps>, stop: Arc<AtomicBool>, voice_exe: String, game_
             if let Some(p) = sys.process(Pid::from_u32(pid)) {
                 *shared.game_name.lock().unwrap() = p.name().to_string_lossy().into_owned();
             }
+            // Nom lisible : calculé à chaque nouveau jeu, et quand sa fenêtre est connue
+            // (son titre sert si le jeu n'est pas rangé dans un lanceur).
+            if labelled.0 != pid || (labelled.1 == 0 && hwnd != 0) {
+                let pids = [Pid::from_u32(pid)];
+                sys.refresh_processes_specifics(
+                    ProcessesToUpdate::Some(&pids),
+                    false,
+                    ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
+                );
+                if let Some(p) = sys.process(Pid::from_u32(pid)) {
+                    let title = if hwnd != 0 { crate::capture::window_title(hwnd) } else { String::new() };
+                    let l = crate::games::label(p.exe(), &p.name().to_string_lossy(), &title);
+                    *shared.game_label.lock().unwrap() = l;
+                }
+                labelled = (pid, hwnd);
+            }
+        } else {
+            labelled = (0, 0);
         }
         shared.game_pid.store(pid, Ordering::Relaxed);
         shared.game_hwnd.store(hwnd, Ordering::Relaxed);

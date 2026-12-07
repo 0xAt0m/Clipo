@@ -42,6 +42,8 @@ pub struct ClipInfo {
     pub mix_first: bool,
     /// Dossier d'origine quand le clip ne vient pas du dossier principal.
     pub source: Option<String>,
+    /// Jeu enregistré (détecté à l'enregistrement, ou choisi à la main).
+    pub game: Option<String>,
 }
 
 /// Dossier annexe d'un clip (pistes séparées, vignette, projet de montage).
@@ -56,6 +58,8 @@ pub struct ClipJob {
     pub cfg: Config,
     pub tmp: PathBuf,
     pub audio: Option<AudioReader>,
+    /// Jeu en cours au moment de l'enregistrement.
+    pub game: Option<String>,
 }
 
 impl ClipJob {
@@ -189,6 +193,9 @@ impl ClipJob {
         let audio_streams = (n + usize::from(mix_first)) as u32;
         let meta = ClipMeta { tracks: names, mix_first, duration, audio_streams };
         let _ = std::fs::write(side.join("meta.json"), serde_json::to_string(&meta).unwrap_or_default());
+        if let Some(g) = &self.game {
+            let _ = set_game(&out, Some(g));
+        }
         clip_info(&out).ok_or_else(|| "Clip introuvable après écriture.".to_string())
     }
 }
@@ -224,7 +231,31 @@ pub fn clip_info(path: &Path) -> Option<ClipInfo> {
         tracks,
         mix_first: meta.mix_first,
         source: None,
+        game: read_game(path),
     })
+}
+
+/// Fichier annexe du jeu : à part de meta.json, que la préparation d'un clip réécrit.
+fn game_file(clip: &Path) -> PathBuf {
+    sidecar_dir(clip).join("game.txt")
+}
+
+fn read_game(clip: &Path) -> Option<String> {
+    let g = std::fs::read_to_string(game_file(clip)).ok()?;
+    let g = g.trim();
+    (!g.is_empty()).then(|| g.to_string())
+}
+
+/// Range un clip dans un jeu (None ou nom vide : plus de jeu).
+pub fn set_game(clip: &Path, game: Option<&str>) -> Result<(), String> {
+    let g: String = game.unwrap_or("").chars().filter(|c| !c.is_control()).collect::<String>().trim().chars().take(80).collect();
+    let f = game_file(clip);
+    if g.is_empty() {
+        let _ = std::fs::remove_file(&f);
+        return Ok(());
+    }
+    std::fs::create_dir_all(sidecar_dir(clip)).map_err(|e| e.to_string())?;
+    std::fs::write(&f, g).map_err(|e| format!("Enregistrement du jeu impossible : {e}"))
 }
 
 fn is_video(p: &Path) -> bool {
@@ -267,6 +298,11 @@ pub fn list_clips(ffmpeg: &Path, dir: &Path, extra: &[String]) -> Vec<ClipInfo> 
             }
             if i >= main_count {
                 info.source = p.parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().into_owned());
+                // Autres logiciels (SteelSeries GG…) : un sous-dossier par jeu.
+                let root = extra.iter().any(|d| p.parent().map(|x| x == Path::new(d)).unwrap_or(true));
+                if info.game.is_none() && !root {
+                    info.game = info.source.clone();
+                }
             }
             v.push(info);
         }

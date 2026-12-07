@@ -6,6 +6,7 @@ pub mod clip;
 pub mod config;
 pub mod export;
 pub mod ffmpeg;
+pub mod games;
 pub mod recorder;
 pub mod sound;
 pub mod soundboard;
@@ -293,6 +294,7 @@ impl Engine {
             cfg: self.cfg.clone(),
             tmp: self.tmp.clone(),
             audio: self.audio.as_ref().map(|a| a.reader()),
+            game: self.watcher.apps.game_label(),
         })
     }
 

@@ -31,6 +31,14 @@ pub struct Overlay {
     pub end: f64,
 }
 
+/// Passage où une piste du clip principal est muette (temps du clip d'origine).
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Mute {
+    pub track: usize,
+    pub start: f64,
+    pub end: f64,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Project {
     pub main: String,
@@ -53,6 +61,27 @@ pub struct Project {
     /// Taille maximale du fichier en Mo (None = qualité d'origine).
     #[serde(default)]
     pub target_mb: Option<u32>,
+    /// Passages muets par piste.
+    #[serde(default)]
+    pub mutes: Vec<Mute>,
+}
+
+impl Project {
+    /// Filtre qui rend la piste `track` muette sur ses passages coupés, avant toute
+    /// coupe (t = temps du clip d'origine) ; vide si la piste n'en a pas.
+    fn mute_filter(&self, track: usize) -> String {
+        let parts: Vec<String> = self
+            .mutes
+            .iter()
+            .filter(|m| m.track == track && m.end - m.start > 0.01)
+            .map(|m| format!("between(t,{:.3},{:.3})", m.start.max(0.0), m.end))
+            .collect();
+        if parts.is_empty() {
+            String::new()
+        } else {
+            format!("volume=0:enable='{}',", parts.join("+"))
+        }
+    }
 }
 
 fn is_image(path: &str) -> bool {
@@ -137,7 +166,7 @@ pub fn plan(p: &Project, probe: &dyn Fn(&str) -> Result<MediaInfo, String>) -> R
                     let first = if p.mix_first { 1 } else { 0 };
                     let mut labels = String::new();
                     for j in 0..p.track_count {
-                        fc.push(format!("[0:a:{}]{cut},volume={:.3},{anorm}[a{k}t{j}]", first + j, vol(j)));
+                        fc.push(format!("[0:a:{}]{}{cut},volume={:.3},{anorm}[a{k}t{j}]", first + j, p.mute_filter(j), vol(j)));
                         labels.push_str(&format!("[a{k}t{j}]"));
                     }
                     if p.track_count > 1 {
@@ -149,7 +178,7 @@ pub fn plan(p: &Project, probe: &dyn Fn(&str) -> Result<MediaInfo, String>) -> R
                         fc.push(format!("{labels}apad,atrim=duration={d:.3}[a{k}]"));
                     }
                 } else if main.audio_streams > 0 {
-                    fc.push(format!("[0:a:0]{cut},volume={:.3},{anorm},apad,atrim=duration={d:.3}[a{k}]", vol(0)));
+                    fc.push(format!("[0:a:0]{}{cut},volume={:.3},{anorm},apad,atrim=duration={d:.3}[a{k}]", p.mute_filter(0), vol(0)));
                 } else {
                     fc.push(silence);
                 }
@@ -361,8 +390,9 @@ pub fn audio_plan(job: &AudioJob, main_audio_streams: u32) -> Result<(Vec<String
             match piece.src {
                 // Clip principal : la piste demandée, coupée et à son volume.
                 None => fc.push(format!(
-                    "[0:a:{}]atrim=start={:.3}:end={:.3},asetpts=PTS-STARTPTS,volume={:.3},{anorm},apad,atrim=duration={d:.3}[p{k}t{j}]",
+                    "[0:a:{}]{}atrim=start={:.3}:end={:.3},asetpts=PTS-STARTPTS,volume={:.3},{anorm},apad,atrim=duration={d:.3}[p{k}t{j}]",
                     first + j,
+                    p.mute_filter(j),
                     piece.start,
                     piece.end,
                     vol(j)
@@ -447,6 +477,7 @@ mod tests {
             sequence: Some("textes.ffconcat".into()),
             output: "out.mp4".into(),
             target_mb: None,
+            mutes: vec![Mute { track: 1, start: 2.0, end: 3.5 }, Mute { track: 1, start: 8.0, end: 9.0 }],
         };
         let plan = plan(&p, &|f| Ok(info(if f == "b.mp4" { 0 } else { 4 }))).unwrap();
         assert!((plan.duration - 8.0).abs() < 1e-9);
@@ -461,8 +492,12 @@ mod tests {
         assert!(plan.args.windows(6).any(|w| w == ["-f", "concat", "-safe", "0", "-i", "textes.ffconcat"]));
         assert_eq!(plan.args[plan.args.iter().position(|a| a == "-map").unwrap() + 1], "[vt]");
         assert!(!plan.two_pass);
+        assert!(fc.contains("[0:a:2]volume=0:enable='between(t,2.000,3.500)+between(t,8.000,9.000)',atrim=start=0.000"), "passages muets de la piste 1, avant la coupe");
+        assert!(fc.contains("[0:a:1]atrim"), "piste sans passage muet inchangée");
         let small = plan_for(&Project { target_mb: Some(10), ..p.clone() });
         assert!(small.two_pass && small.video.contains(&"9272k".to_string()), "{:?}", small.video);
+        let discord = plan_for(&Project { target_mb: Some(20), ..p.clone() });
+        assert!(discord.two_pass && discord.video.contains(&"18672k".to_string()), "{:?}", discord.video);
     }
 
     #[test]
@@ -481,6 +516,7 @@ mod tests {
             sequence: None,
             output: String::new(),
             target_mb: None,
+            mutes: vec![Mute { track: 3, start: 5.5, end: 6.0 }],
         };
         let job = AudioJob {
             project: project.clone(),
@@ -496,6 +532,7 @@ mod tests {
         let fc = &args[4];
         assert!(fc.contains("[0:a:3]atrim=start=1.000:end=3.000") && fc.contains("[0:a:4]"), "piste 0 = mixage, décalage de 1");
         assert!(fc.contains("volume=2.000"));
+        assert!(fc.contains("[0:a:4]volume=0:enable='between(t,5.500,6.000)',atrim"), "passage muet dans l'extraction");
         assert!(fc.contains("concat=n=3:v=0:a=1[t2]") && fc.contains("amix=inputs=2"));
         assert!(!fc.contains("[0:a:1]"), "pistes non cochées absentes");
         assert_eq!(outs.len(), 1);
@@ -512,7 +549,7 @@ mod tests {
 
     #[test]
     fn empty_project_is_rejected() {
-        let p = Project { main: "a".into(), track_count: 0, mix_first: false, volumes: vec![], pieces: vec![], overlays: vec![], sequence: None, output: "o".into(), target_mb: None };
+        let p = Project { main: "a".into(), track_count: 0, mix_first: false, volumes: vec![], pieces: vec![], overlays: vec![], sequence: None, output: "o".into(), target_mb: None, mutes: vec![] };
         assert!(plan(&p, &|_| Ok(info(1))).is_err());
     }
 }

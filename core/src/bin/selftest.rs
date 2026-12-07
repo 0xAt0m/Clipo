@@ -40,6 +40,7 @@ fn main() {
         sequence: None,
         output: out.join("export.mp4").to_string_lossy().into_owned(),
         target_mb: None,
+        mutes: vec![],
     };
     let r = export::run(&ff, &project, &out.join("export.log"), &|p| print!("\r{:.0}%", p * 100.0)).expect("export");
     let m = ffmpeg::probe(&ff, &r).unwrap();

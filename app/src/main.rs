@@ -441,6 +441,12 @@ fn rename_clip(path: String, name: String) -> Result<ClipInfo, String> {
     clip::rename_clip(Path::new(&path), &name)
 }
 
+/// Range un clip dans un jeu (vide : aucun jeu).
+#[tauri::command]
+fn set_clip_game(path: String, game: Option<String>) -> Result<(), String> {
+    clip::set_game(Path::new(&path), game.as_deref())
+}
+
 #[tauri::command]
 fn reveal(path: String) {
     #[cfg(windows)]
@@ -892,6 +898,7 @@ fn main() {
             toggle_buffer_now,
             get_update,
             install_update,
+            set_clip_game,
             check_update_now,
             app_version,
             extract_audio,

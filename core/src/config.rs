@@ -205,7 +205,11 @@ impl Config {
         if self.game_app.trim().is_empty() {
             self.game_app = "auto".into();
         }
-        if !["original", "10", "50", "100"].contains(&self.export_preset.as_str()) {
+        // Discord accepte 20 Mo sans Nitro : l'ancien préréglage 10 Mo devient 20 Mo.
+        if self.export_preset == "10" {
+            self.export_preset = "20".into();
+        }
+        if !["original", "20", "50", "100"].contains(&self.export_preset.as_str()) {
             self.export_preset = "100".into();
         }
         if self.hotkey.trim().is_empty() {

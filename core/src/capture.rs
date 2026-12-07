@@ -490,6 +490,7 @@ mod win32 {
         pub fn GetWindowRect(hwnd: isize, rect: *mut Rect) -> i32;
         pub fn IsWindow(hwnd: isize) -> i32;
         pub fn IsIconic(hwnd: isize) -> i32;
+        pub fn GetWindowTextW(hwnd: isize, text: *mut u16, max: i32) -> i32;
         pub fn MonitorFromWindow(hwnd: isize, flags: u32) -> isize;
         pub fn GetMonitorInfoW(monitor: isize, info: *mut MonitorInfo) -> i32;
         pub fn EnumDisplayMonitors(hdc: isize, clip: *const Rect, callback: MonitorEnumProc, data: isize) -> i32;
@@ -528,6 +529,19 @@ pub fn foreground() -> Option<Foreground> {
 #[cfg(windows)]
 pub fn window_alive(hwnd: u64) -> bool {
     unsafe { win32::IsWindow(hwnd as isize) != 0 }
+}
+
+/// Titre d'une fenêtre (vide si aucun).
+#[cfg(windows)]
+pub fn window_title(hwnd: u64) -> String {
+    let mut buf = [0u16; 256];
+    let n = unsafe { win32::GetWindowTextW(hwnd as isize, buf.as_mut_ptr(), buf.len() as i32) };
+    String::from_utf16_lossy(&buf[..n.clamp(0, 256) as usize])
+}
+
+#[cfg(not(windows))]
+pub fn window_title(_hwnd: u64) -> String {
+    String::new()
 }
 
 /// La fenêtre est-elle réduite dans la barre des tâches ?
