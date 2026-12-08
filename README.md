@@ -25,11 +25,13 @@ Pour publier une version : `git tag v0.1.0 && git push --tags`.
 |---|---|
 | Enregistrer un clip | Raccourci global, bouton « Enregistrer un clip », ou clic droit sur l'icône de la zone de notification. Un son Windows confirme. |
 | Activer / désactiver le buffer | Alt + F9, clic sur la pastille, ou menu de l'icône. |
-| Monter | Cliquer un clip. **Couper** (S) à la tête de lecture, cliquer un morceau, **Supprimer** (C). Ctrl+Z annule, Ctrl+Y rétablit, Échap revient aux clips. |
+| Retoucher un clip | Cliquer un clip (Retouche rapide). **Couper** (S) à la tête de lecture, cliquer un morceau, **Supprimer** (C). Ctrl+Z annule, Ctrl+Y rétablit, Échap revient aux clips. |
+| Assembler plusieurs clips | Cocher des vignettes (case, Ctrl + clic ou Maj + clic) puis **Montage**, ou bouton **Montage** dans la Retouche rapide (nouveau montage ou ajout à un montage existant). Voir [Montage](#montage). |
+| Retrouver ses montages | Onglet **Montages** à côté des clips : ouvrir, renommer, dupliquer, supprimer. Enregistrement automatique. |
 | Régler le son | Curseur par piste, à gauche de sa forme d'onde. |
 | Ajouter | **+ Texte**, **+ Image** (calques à déplacer à la souris), **+ Vidéo** (insérée à la tête de lecture). |
 | Ajuster la durée | Maintenir le clic gauche sur un bord d'un morceau et glisser. La trame garde la durée d'origine : seuls les bords bougent, les parties retirées restent hachurées et se récupèrent en glissant un bord. |
-| Partager | Choisir le niveau de compression, puis glisser le fichier dans Discord. |
+| Partager | Choisir le niveau de compression (et, si vous voulez, **Ajouter mon logo**), puis glisser le fichier dans Discord. |
 | Extraire l'audio | **Extraire l'audio** : cocher une ou plusieurs pistes, un seul fichier mélangé ou un fichier par piste, MP3 ou WAV. Le montage (coupes, volumes) est appliqué. |
 | Supprimer le clip | Bouton **Supprimer le clip** dans l'éditeur (ou depuis la bibliothèque). |
 
@@ -69,6 +71,20 @@ Tous modifiables dans Réglages → Raccourcis (cliquer la touche, puis appuyer 
 | Supprimer le clip / Extraire l'audio | aucun (à choisir) |
 
 Les raccourcis de l'éditeur suivent la lettre imprimée sur la touche (AZERTY compris).
+
+Le **Montage** a sa propre section dans Réglages → Raccourcis. Les actions communes gardent les mêmes touches (Espace, S, C, Ctrl + Z / Y, Échap, flèches) ; en plus :
+
+| Action (Montage) | Défaut |
+|---|---|
+| Retirer en laissant le trou | Suppr |
+| Retour aux montages | Échap |
+| Coupe précédente / suivante | ↑ / ↓ |
+| Magnétisme oui / non | N |
+| Zoom de la timeline / toute la timeline | + et - / Maj + Z (et Ctrl + molette) |
+| Point-clé à la tête de lecture | K |
+| Ajouter un texte | T |
+| Dupliquer / tout sélectionner | Ctrl + D / Ctrl + A |
+| Exporter | Ctrl + E |
 
 ### Discord
 
@@ -128,6 +144,20 @@ Bouton **Sous-titres** de l'éditeur (ou Réglages → Sous-titres → « Géné
 
 Polices embarquées (grasses, manuscrites, rétro, gaming…) et polices installées sur Windows, avec aperçu ; taille, couleur ou dégradé, gras, italique, majuscules, contour, ombre, encadré, opacité, espacement des lettres et des lignes, alignement, rotation ; animations d'entrée et de sortie (fondu, pop, glissement, machine à écrire). Un style s'enregistre comme préréglage réutilisable.
 
+### Montage
+
+Pour assembler plusieurs clips (un TikTok, un best-of…). La Retouche rapide reste l'éditeur d'un clip seul ; un montage ne modifie jamais ses clips.
+
+- **Timeline** : V1 pour les clips, V2 et au-dessus pour les images, vidéos et textes ; une ligne de son par piste (Jeu, Vocal, Micro, Soundboard) avec sa forme d'onde, plus Musique et Sons. Lame (S), suppression qui referme le trou (C) ou non (Suppr), rognage par les bords, déplacement, magnétisme, annuler / rétablir sans limite.
+- **Son** : volume par piste, par morceau et par passage (double-clic sur une forme d'onde pour poser un point, glisser pour le régler), fondus d'entrée et de sortie, passage muet sur une piste, musique de fond baissée sous les voix (dosage réglable).
+- **Image** : transitions à glisser entre deux morceaux (fondu enchaîné, au noir, au blanc, glissement, zoom, volet) ; textes animés ; images et stickers (taille, rotation, opacité) ; points-clés avec courbes douces ; effets en un clic (zoom progressif, punch zoom, secousse, apparition, glissement).
+- **Suivi d'un objet** : tracer un cadre sur l'aperçu ; Clipo suit l'objet (sur une petite version du clip, annulable) pour un texte ou un sticker qui suit, un zoom qui suit ou un recadrage 9:16 qui suit l'action. Glisser le cadre vert corrige le suivi à partir de cet instant.
+- **Formats** : 16:9, 9:16 (1080 × 1920), 1:1, 4:5, modifiables à tout moment. En 9:16 : fond flouté et assombri, clip légèrement agrandi et placé selon les textes ; zones cachées par TikTok et Instagram affichables.
+- **Export** : TikTok / Reels / Shorts (H.264, AAC 44,1 kHz, 30 ou 60 i/s, limites de durée signalées), Discord (100, 50 ou 20 Mo) ou Original, dans le dossier des clips, sous-dossier `Montages`.
+- **Logo de chaîne** : Réglages → Montage → Logo (coin, taille, marge, opacité, aperçu). Case « Ajouter mon logo » à l'export du montage et au Partager de la Retouche rapide ; en 9:16, placé hors des zones cachées.
+- **Fichiers** : chaque montage est un fichier `.clipo/montages/<id>.json` qui pointe vers les clips. Un clip déplacé ou supprimé est signalé en rouge, avec une proposition pour le retrouver ; le montage n'est jamais perdu.
+- **Aperçu** : composé en direct, au plus près de l'export. Quand il est approché (flou du fond, musique baissée sous les voix, transitions autres que les fondus, volumes au-dessus de 100 %), une étiquette jaune le dit.
+
 ### Partager et enregistrer une copie
 
 **Partager** prépare un fichier compressé temporaire et l'affiche dans une fenêtre : glissez-le
@@ -186,7 +216,9 @@ core/   moteur (Rust, sans interface)
   watch.rs     suivi permanent et léger du jeu, du vocal, de la soundboard et des processus
   audio.rs     tampon circulaire par piste, calé sur une horloge commune
   clip.rs      assemblage du clip (vidéo copiée sans réencodage) + bibliothèque
-  export.rs    montage → commande ffmpeg
+  export.rs    retouche rapide → commande ffmpeg
+  montage.rs   espace Montage : projet versionné, graphe ffmpeg (transitions, enveloppes, 9:16, logo)
+  tracking.rs  suivi d'objet (corrélation de gabarit sur images réduites, lissage)
 app/    application Tauri : zone de notification, raccourci global, commandes
 ui/     interface (HTML/CSS/JS sans dépendance ni étape de build)
 ```
@@ -201,7 +233,8 @@ Encodeur choisi automatiquement : NVIDIA NVENC, AMD AMF, Intel Quick Sync, sinon
 - Certains jeux en plein écran exclusif ou protégés par anti-triche peuvent bloquer la capture
   d'écran ou le raccourci : utiliser le mode fenêtré sans bordure.
 - Si le son paraît décalé de l'image : Réglages → Décalage du son.
-- L'aperçu du montage plafonne le volume à 100 % ; l'amplification (jusqu'à 200 %) s'applique à l'export.
+- L'aperçu plafonne le volume à 100 % ; l'amplification (jusqu'à 200 %) s'applique à l'export.
+- Montage : le suivi d'objet garde la taille du cadre de départ (il suit la position, pas un zoom de l'objet) ; les montages ne sont pas encore inclus dans « Changer de PC ».
 
 ## Développer
 

@@ -2389,7 +2389,7 @@
     safe.type = 'checkbox';
     safe.checked = m.safe;
     safe.onchange = () => mutate(() => { m.safe = safe.checked; });
-    sz.append(fieldRow('Zones sûres TikTok / Instagram (9:16)', safe));
+    sz.append(fieldRow('Zones cachées TikTok / Instagram (9:16)', safe));
     sz.append(el('p', 'note', 'Zones cachées par les boutons et la légende des applications. Le logo et le clip placé automatiquement n\'y vont jamais.'));
   }
 
@@ -2576,7 +2576,7 @@
       { label: 'Ajouter un texte ici', run: () => addText(null) },
       { label: 'Ajouter une image ou une vidéo ici…', run: () => addMedia(null) },
       it && { label: 'Suivre un objet ici…', run: () => startTrackDraw(it) },
-      M.m.format === '9:16' && { label: M.m.safe ? 'Masquer les zones sûres' : 'Afficher les zones sûres', run: () => mutate(() => { M.m.safe = !M.m.safe; }) },
+      M.m.format === '9:16' && { label: M.m.safe ? 'Masquer les zones cachées' : 'Afficher les zones cachées', run: () => mutate(() => { M.m.safe = !M.m.safe; }) },
     ]);
   };
 
