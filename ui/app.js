@@ -279,6 +279,55 @@ $('#diag-copy').onclick = async () => {
 };
 $('#btn-clip').onclick = () => invoke('save_clip_now');
 
+// ───────────────────────────── Pages ─────────────────────────────
+// Bibliothèque des clips et page des montages : deux onglets dans l'en-tête.
+let page = 'clips';
+function showPage(name) {
+  page = name;
+  for (const b of $('#tabs').children) b.classList.toggle('on', b.dataset.tab === name);
+  $('#tabs').hidden = false;
+  $('#library').hidden = name !== 'clips';
+  $('#montages').hidden = name !== 'montages';
+  if (name === 'montages') window.refreshMontages?.();
+}
+for (const b of $('#tabs').children) b.onclick = () => { if (!ed && !window.montageOpen?.()) showPage(b.dataset.tab); };
+
+// ── Sélection de plusieurs clips (case à cocher, Ctrl + clic, Maj + clic) pour un montage,
+// dans l'ordre choisi.
+let libSel = [];
+let libAnchor = null;
+function paintSelection() {
+  const n = libSel.length;
+  $('#lib-select').hidden = n === 0;
+  $('#lib-sel-count').textContent = n === 1 ? '1 clip choisi' : `${n} clips choisis`;
+  for (const card of $('#grid').children) {
+    const k = libSel.indexOf(card.dataset.path);
+    card.classList.toggle('picked', k >= 0);
+    const badge = card.querySelector('.pickbox');
+    if (badge) badge.textContent = k >= 0 ? String(k + 1) : '';
+  }
+}
+function togglePick(path) {
+  const k = libSel.indexOf(path);
+  if (k >= 0) libSel.splice(k, 1); else libSel.push(path);
+  libAnchor = path;
+  paintSelection();
+}
+// Maj + clic : tous les clips affichés entre le dernier choisi et celui-ci, ajoutés dans l'ordre affiché.
+function pickRange(path, shown) {
+  const paths = shown.map(c => c.path);
+  const a = paths.indexOf(libAnchor ?? path), b = paths.indexOf(path);
+  if (a < 0) { togglePick(path); return; }
+  const [lo, hi] = a <= b ? [a, b] : [b, a];
+  const range = a <= b ? paths.slice(lo, hi + 1) : paths.slice(lo, hi + 1).reverse();
+  for (const x of range) if (!libSel.includes(x)) libSel.push(x);
+  libAnchor = path;
+  paintSelection();
+}
+$('#lib-sel-clear').onclick = () => { libSel = []; paintSelection(); };
+$('#lib-sel-montage').onclick = () => window.createMontage?.(libSel.slice()).then(ok => { if (ok) { libSel = []; paintSelection(); } });
+$('#lib-sel-add').onclick = e => window.appendMenu?.(e, libSel.slice(), () => { libSel = []; paintSelection(); });
+
 // ───────────────────────────── Bibliothèque ─────────────────────────────
 // Recherche (nom, jeu, date) et filtre par jeu.
 const NO_GAME = '\u0000';
@@ -381,9 +430,11 @@ function renderLibrary(freshPath) {
     return words.every(w => hay.includes(w));
   });
   $('#lib-none').hidden = !clips.length || shown.length > 0;
+  libSel = libSel.filter(p => clips.some(c => c.path === p));
   for (const c of shown) {
     const card = el('div', 'card' + (c.path === freshPath ? ' fresh' : ''));
     card.tabIndex = 0;
+    card.dataset.path = c.path;
     const thumb = el('div', 'thumb');
     if (c.thumb) thumb.style.backgroundImage = `url("${fileSrc(c.thumb)}")`;
     thumb.append(el('span', 'dur', fmt(c.duration, false)));
@@ -393,6 +444,12 @@ function renderLibrary(freshPath) {
     const bDel = el('button', 'btn danger', 'Supprimer');
     actions.append(bRename, bShow, bDel);
     thumb.append(actions);
+    // Case de sélection pour un montage (numéro = ordre dans le montage).
+    const pick = el('button', 'pickbox');
+    pick.title = 'Choisir pour un montage (Ctrl + clic ou Maj + clic sur la vignette aussi)';
+    pick.setAttribute('aria-label', `Choisir ${c.name} pour un montage`);
+    pick.onclick = e => { e.stopPropagation(); if (e.shiftKey) pickRange(c.path, shown); else togglePick(c.path); };
+    thumb.append(pick);
     const meta = el('div', 'meta');
     const name = el('div', 'name', c.name);
     const date = el('div', 'date', clipDate(c) +
@@ -403,7 +460,11 @@ function renderLibrary(freshPath) {
     game.onclick = e => { e.stopPropagation(); changeGame(e); };
     meta.append(name, game, date);
     card.append(thumb, meta);
-    card.onclick = () => openEditor(c);
+    card.onclick = e => {
+      if (e.ctrlKey || e.metaKey) { togglePick(c.path); return; }
+      if (e.shiftKey) { pickRange(c.path, shown); return; }
+      openEditor(c);
+    };
     card.onkeydown = e => { if (e.key === 'Enter' && e.target === card) openEditor(c); };
     bShow.onclick = e => { e.stopPropagation(); invoke('reveal', { path: c.path }); };
     const del = async () => {
@@ -442,6 +503,11 @@ function renderLibrary(freshPath) {
     card.oncontextmenu = e => ctxMenu(e, [
       { head: c.name },
       { label: 'Ouvrir dans l\'éditeur', run: () => openEditor(c) },
+      { label: libSel.includes(c.path) ? 'Retirer de la sélection' : 'Choisir pour un montage', run: () => togglePick(c.path) },
+      { label: libSel.length > 1 && libSel.includes(c.path) ? `Montage avec les ${libSel.length} clips choisis` : 'Nouveau montage avec ce clip', run: () => {
+        const list = libSel.length > 1 && libSel.includes(c.path) ? libSel.slice() : [c.path];
+        window.createMontage?.(list).then(ok => { if (ok) { libSel = []; paintSelection(); } });
+      } },
       { label: 'Renommer', run: rename },
       { label: c.game ? `Changer le jeu (${c.game})` : 'Ranger dans un jeu…', run: () => changeGame(ptOf(e)) },
       c.game && { label: `Voir les clips de ${c.game}`, run: () => { libGame = c.game; renderLibrary(); } },
@@ -451,6 +517,7 @@ function renderLibrary(freshPath) {
     ]);
     grid.append(card);
   }
+  paintSelection();
 }
 $('#lib-search').oninput = () => { libQuery = $('#lib-search').value; renderLibrary(); };
 $('#lib-search').onkeydown = e => { if (e.key === 'Escape' && $('#lib-search').value) { e.stopPropagation(); $('#lib-search').value = ''; libQuery = ''; renderLibrary(); } };
@@ -1451,6 +1518,26 @@ $('#t-image').onclick = addImage;
 $('#t-video').onclick = addVideo;
 $('#ed-back').onclick = closeEditor;
 $('#ed-delete').onclick = () => deleteCurrentClip();
+// Ouvre ce clip dans l'espace Montage : nouveau montage, ou ajout à un montage existant.
+// La retouche est enregistrée d'abord (elle est reprise), puis le clip est libéré.
+$('#ed-montage').onclick = async e => {
+  if (!ed) return;
+  pause();
+  const clip = ed.clip;
+  const go = async run => {
+    if (!ed || ed.clip !== clip) return;
+    clearTimeout(ed.saveTimer);
+    await invoke('save_project', { clipPath: clip.path, json: JSON.stringify(ed.project) }).catch(() => {});
+    await run();
+  };
+  const list = await invoke('montage_list').catch(() => []);
+  ctxMenu(e, [
+    { head: 'Espace Montage' },
+    { label: 'Nouveau montage avec ce clip', run: () => go(() => window.createMontage?.([clip.path], { fromEditor: true })) },
+    list.length && { sep: 'Ajouter à la fin de' },
+    ...list.slice(0, 8).map(m => ({ label: `« ${m.name} »`, run: () => go(() => window.appendToMontage?.(m.id, [clip.path], { fromEditor: true })) })),
+  ]);
+};
 $('#ed-audio').onclick = () => askExtract();
 
 // Supprime le clip ouvert sans repasser par la bibliothèque.
@@ -1464,7 +1551,7 @@ async function deleteCurrentClip() {
   await teardownEditor();
   try { await invoke('delete_clip', { path: clip.path }); toast(`« ${clip.name} » supprimé.`); } catch (err) { fail(err); }
   $('#editor').hidden = true;
-  $('#library').hidden = false;
+  showPage('clips');
   refreshLibrary();
 }
 
@@ -1668,7 +1755,7 @@ const EDITOR_RUN = {
   extract: () => askExtract(),
 };
 const REPEATABLE = new Set(['undo', 'redo', 'seekBack', 'seekFwd', 'frameBack', 'frameFwd', 'posUp', 'posDown', 'posLeft', 'posRight']);
-const MODALS = ['#settings', '#diag', '#export-sheet', '#share', '#audio-sheet', '#audio-share'];
+const MODALS = ['#settings', '#diag', '#export-sheet', '#share', '#audio-sheet', '#audio-share', '#me-export-sheet', '#me-pick', '#tr-export', '#tr-import'];
 const isTextField = t => t instanceof Element &&
   t.matches('textarea, select, input:not([type=range]):not([type=checkbox]):not([type=color]):not([type=radio])');
 
@@ -1679,6 +1766,8 @@ window.addEventListener('keydown', e => {
   if (modal) {
     if (e.key === 'Escape') {
       e.preventDefault();
+      // Le Montage écoute aussi Échap : la même touche ne doit pas aussi quitter l'éditeur.
+      e.stopImmediatePropagation();
       document.activeElement?.blur?.();
       closeModal(modal);
     }
@@ -1723,6 +1812,8 @@ async function openEditor(clip) {
   try { saved = JSON.parse(await invoke('load_project', { clipPath: clip.path })); } catch (e) { /* pas de projet */ }
   ed = { clip, project: null, sel: null, T: 0, cur: 0, playing: false, undo: [], redo: [], audios: [], ext: new Map(), images: new Map(), waves: [], duration: 0 };
   $('#library').hidden = true;
+  $('#montages').hidden = true;
+  $('#tabs').hidden = true;
   $('#editor').hidden = false;
   $('#ed-title').textContent = clip.name;
   $('#ed-title').title = 'Cliquer pour renommer';
@@ -1814,7 +1905,7 @@ async function teardownEditor() {
 async function closeEditor() {
   await teardownEditor();
   $('#editor').hidden = true;
-  $('#library').hidden = false;
+  showPage('clips');
   refreshLibrary();
 }
 
@@ -1858,19 +1949,24 @@ function askExport() {
   const paint = () => { for (const b of sheet.querySelectorAll('[data-preset]')) b.classList.toggle('on', b.dataset.preset === choice); };
   for (const b of sheet.querySelectorAll('[data-preset]')) b.onclick = () => { choice = b.dataset.preset; paint(); };
   paint();
+  // Logo de chaîne : une simple case, montrée seulement quand un logo est choisi.
+  const hasLogo = !!cfg.logo?.path;
+  $('#export-logo-row').hidden = !hasLogo;
+  $('#export-logo').checked = hasLogo && !!cfg.logo_on_share;
   sheet.hidden = false;
   $('#export-go').onclick = () => {
     sheet.hidden = true;
+    const logo = hasLogo && $('#export-logo').checked;
     // Le dernier choix devient le choix par défaut.
-    if (choice !== cfg.export_preset) setConfig({ export_preset: choice });
-    runExport(choice, 'share');
+    if (choice !== cfg.export_preset || (hasLogo && logo !== !!cfg.logo_on_share)) setConfig({ export_preset: choice, ...(hasLogo ? { logo_on_share: logo } : {}) });
+    runExport(choice, 'share', logo);
   };
   $('#export-go').focus();
 }
 $('#export-sheet').onclick = e => { if (e.target.id === 'export-sheet' || e.target.closest('[data-close]')) $('#export-sheet').hidden = true; };
 
 // kind : 'share' = fichier temporaire à glisser ailleurs ; 'copy' = nouvelle copie dans la bibliothèque.
-async function runExport(preset, kind) {
+async function runExport(preset, kind, logo = false) {
   pause();
   const W = video.videoWidth & ~1, H = video.videoHeight & ~1;
   const tot = total();
@@ -1907,7 +2003,7 @@ async function runExport(preset, kind) {
       output: await invoke('plan_output', { kind, name: ed.clip.name }),
       target_mb: target,
     };
-    const out = await invoke('export_project', { project });
+    const out = await invoke('export_project', { project, logo });
     $('#exporting').hidden = true;
     try {
       const subs = await writeSubtitleFiles(out, W, H);
@@ -1939,7 +2035,8 @@ function dragIcon() {
   g.beginPath(); g.moveTo(40, 20); g.lineTo(40, 44); g.lineTo(60, 32); g.closePath(); g.fill();
   return (shareIcon = c.toDataURL('image/png'));
 }
-async function showShare(path) {
+async function showShare(path, note = 'Fichier temporaire : il n\'est pas ajouté à vos clips.') {
+  $('#share-note').textContent = note;
   const size = await invoke('file_size', { path }).catch(() => 0);
   const name = path.split(/[\\/]/).pop();
   $('#share-name').textContent = name;
@@ -1995,6 +2092,7 @@ function fillSettings() {
     manual: cfg.toggle_hotkey ? `${prettyKey(cfg.toggle_hotkey)} l'allume et l'éteint` : 'choisissez ci-dessous un raccourci pour l\'allumer et l\'éteindre',
   }[cfg.buffer_mode] || '';
   fillEditorKeys();
+  window.fillMontageSettings?.();
   $('#s-dir').textContent = cfg.clips_dir;
   $('#s-dir').title = cfg.clips_dir;
   $('#s-game').checked = cfg.record_game;
@@ -2326,6 +2424,8 @@ $('#update-later').onclick = () => {
 async function installUpdate() {
   if (!pendingUpdate) return;
   if (ed) await closeEditor();
+  // Montage ouvert : enregistré avant que Clipo se ferme.
+  await window.closeMontageEditor?.(true);
   $('#update-go').disabled = true;
   $('#update-later').hidden = true;
   $('#update-text').textContent = `Téléchargement de Clipo ${pendingUpdate.version}…`;

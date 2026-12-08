@@ -9,6 +9,10 @@
 <body>
 <header id="top">
   <div class="brand"><img src="icon.png" alt=""><span>Clipo</span></div>
+  <nav id="tabs" class="tabs" aria-label="Pages">
+    <button data-tab="clips" class="on">Clips</button>
+    <button data-tab="montages">Montages <small id="tab-mcount"></small></button>
+  </nav>
   <button id="status" class="pill" title="Activer ou désactiver le buffer">
     <i class="dot"></i><span id="status-text">Démarrage…</span>
   </button>
@@ -34,12 +38,98 @@
     <input type="search" id="lib-search" placeholder="Rechercher un clip (nom, jeu, date)…" spellcheck="false" autocomplete="off">
     <div id="lib-games" class="lib-games"></div>
   </div>
+  <div id="lib-select" class="selbar" hidden>
+    <span id="lib-sel-count"></span>
+    <small class="note">dans l'ordre choisi (numéros sur les vignettes)</small>
+    <div class="spacer"></div>
+    <button id="lib-sel-clear" class="btn ghost">Tout désélectionner</button>
+    <button id="lib-sel-add" class="btn" title="Ajouter ces clips à la fin d'un montage existant">Ajouter à un montage…</button>
+    <button id="lib-sel-montage" class="btn primary">Montage</button>
+  </div>
   <div id="grid" class="grid"></div>
   <div id="lib-none" class="empty small" hidden><p>Aucun clip ne correspond. <a id="lib-clear">Tout afficher</a></p></div>
   <div id="empty" class="empty" hidden>
     <h2>Aucun clip pour l'instant</h2>
     <p>En jeu, appuyez sur <kbd id="empty-key">Alt + F10</kbd> pour garder <span id="empty-len">les 60 dernières secondes</span>.</p>
   </div>
+</main>
+
+<!-- Montages -->
+<main id="montages" hidden>
+  <div class="lib-bar">
+    <h2 class="pagetitle">Montages</h2>
+    <div class="spacer"></div>
+    <button id="mt-new" class="btn primary">Nouveau montage</button>
+  </div>
+  <div id="mt-grid" class="grid"></div>
+  <div id="mt-empty" class="empty" hidden>
+    <h2>Aucun montage pour l'instant</h2>
+    <p>Dans les clips, cochez plusieurs clips (ou Ctrl + clic) puis <b>Montage</b>.<br>Ou, dans la retouche d'un clip, bouton <b>Montage</b>.</p>
+  </div>
+</main>
+
+<!-- Éditeur de montage -->
+<main id="meditor" hidden>
+  <div class="ed-head">
+    <button id="me-back" class="btn ghost">← Montages</button>
+    <h1 id="me-title" title="Cliquer pour renommer"></h1>
+    <div class="formats" id="me-formats" role="group" aria-label="Format">
+      <button data-format="16:9" title="Format d'origine des clips">16:9</button>
+      <button data-format="9:16" title="TikTok, Reels, Shorts (1080 × 1920)">9:16</button>
+      <button data-format="1:1">1:1</button>
+      <button data-format="4:5">4:5</button>
+    </div>
+    <span id="me-saved" class="note saved"></span>
+    <div class="spacer"></div>
+    <button id="me-export" class="btn primary">Exporter</button>
+  </div>
+  <div id="me-missing" class="missingbar" hidden></div>
+  <div class="ed-body">
+    <div class="stage-wrap" id="me-stage-wrap">
+      <div id="me-stage" class="stage mstage">
+        <canvas id="me-canvas"></canvas>
+        <canvas id="me-guides"></canvas>
+        <div id="me-hits"></div>
+      </div>
+      <div id="me-approx" class="approx" hidden></div>
+    </div>
+    <aside class="side mside" id="me-side">
+      <section id="me-insp">
+        <h3 id="me-insp-title">Montage</h3>
+        <div id="me-insp-body"></div>
+      </section>
+    </aside>
+  </div>
+  <div class="transport">
+    <button id="me-play" class="btn icon round" aria-label="Lecture">▶</button>
+    <span id="me-time" class="time">0:00.0 / 0:00.0</span>
+    <div class="sep"></div>
+    <button id="me-split" class="btn">Couper</button>
+    <button id="me-ripple" class="btn">Supprimer</button>
+    <button id="me-lift" class="btn" >Retirer (laisser le trou)</button>
+    <button id="me-undo" class="btn">Annuler</button>
+    <button id="me-redo" class="btn">Rétablir</button>
+    <button id="me-snap" class="btn tog" title="Magnétisme : bords et tête de lecture">Magnétisme</button>
+    <div class="spacer"></div>
+    <div id="me-trans" class="transpal" title="Glissez une transition entre deux morceaux de V1"></div>
+    <div class="sep"></div>
+    <button id="me-add-clip" class="btn">+ Clip</button>
+    <button id="me-add-media" class="btn" title="Vidéo, image (PNG, JPG, GIF) en calque au-dessus des clips">+ Média</button>
+    <button id="me-add-text" class="btn">+ Texte</button>
+    <button id="me-add-music" class="btn" title="Musique de fond (atténuée quand quelqu'un parle)">+ Musique</button>
+    <button id="me-add-sound" class="btn" title="Son (MP3, WAV)">+ Son</button>
+  </div>
+  <div id="me-timeline" class="mtimeline">
+    <div id="me-tl-head" class="mtl-heads"></div>
+    <div id="me-tl-scroll" class="mtl-scroll">
+      <div id="me-tl-inner" class="mtl-inner">
+        <div id="me-ruler" class="mruler"></div>
+        <div id="me-rows"></div>
+        <div id="me-playhead" class="mplayhead"></div>
+      </div>
+    </div>
+  </div>
+  <p class="hint"><kbd data-mkey="split">S</kbd> coupe à la tête de lecture · <kbd data-mkey="ripple">C</kbd> supprime et referme le trou · <kbd data-mkey="lift">Suppr</kbd> retire en laissant le trou · glisser un morceau pour le déplacer, un bord pour le rogner · Ctrl + molette : zoom · double-clic sur un son : point de volume · clic droit partout pour plus d'actions · <kbd data-mkey="back">Échap</kbd> revient aux montages.</p>
 </main>
 
 <!-- Éditeur -->
@@ -52,6 +142,7 @@
     <button id="ed-delete" class="btn danger ghost" title="Supprimer ce clip">Supprimer le clip</button>
     <button id="ed-audio" class="btn" title="Extraire une ou plusieurs pistes audio, montage appliqué">Extraire l'audio</button>
     <button id="ed-copy" class="btn" title="Crée un nouveau clip avec le montage ; l'original n'est pas modifié">Enregistrer une copie</button>
+    <button id="ed-montage" class="btn" title="Ouvrir ce clip dans l'espace Montage (nouveau montage ou montage existant) ; ce clip et sa retouche ne sont pas modifiés">Montage</button>
     <button id="ed-export" class="btn primary">Partager</button>
   </div>
   <div class="ed-body">
@@ -123,8 +214,10 @@
       <h3>Raccourcis</h3>
       <label class="row"><span>Enregistrer un clip <small>fonctionne aussi en jeu</small></span><button id="s-hotkey" class="btn key"></button></label>
       <div class="row"><span>Activer / désactiver le buffer <small>fonctionne aussi en jeu</small></span><span class="group"><button id="s-toggle-clear" class="btn ghost" title="Aucun raccourci">Retirer</button><button id="s-toggle" class="btn key"></button></span></div>
-      <div class="row"><span>Raccourcis de l'éditeur <small>cliquez une touche pour la changer</small></span><button id="s-keys-reset" class="btn ghost">Rétablir par défaut</button></div>
+      <div class="row"><span>Raccourcis de l'éditeur <small>Retouche rapide · cliquez une touche pour la changer</small></span><button id="s-keys-reset" class="btn ghost">Rétablir par défaut</button></div>
       <div id="s-keys"></div>
+      <div class="row"><span>Raccourcis du Montage <small>mêmes touches que la Retouche rapide pour les mêmes actions</small></span><button id="s-mkeys-reset" class="btn ghost">Rétablir par défaut</button></div>
+      <div id="s-mkeys"></div>
 
       <h3>Son</h3>
       <label class="row"><span>Piste « Jeu » <small>le jeu seul ; vide tant qu'aucun jeu n'est lancé</small></span><input type="checkbox" id="s-game"></label>
@@ -158,6 +251,17 @@
       <div id="s-voices" class="vprofiles"></div>
       <div class="row"><span>Style par défaut <small>pour les sous-titres des prochains clips</small></span><button id="s-sub-style-reset" class="btn">Réinitialiser</button></div>
       <div id="s-sub-style" class="substyle"><canvas id="s-sub-preview" width="960" height="540"></canvas><div class="stwrap"></div></div>
+
+      <h3>Montage</h3>
+      <div class="row"><span>Logo de chaîne <small id="s-logo-state">PNG transparent conseillé ; ajouté automatiquement à l'export (case « Ajouter mon logo »)</small></span><span class="group"><button id="s-logo-clear" class="btn ghost" hidden>Retirer</button><button id="s-logo" class="btn">Importer…</button></span></div>
+      <div id="s-logo-opts">
+        <label class="row sub"><span>Coin <small>en 9:16, déplacé hors des zones cachées par TikTok et Instagram</small></span>
+          <select id="s-logo-corner"><option value="tl">Haut gauche</option><option value="tr">Haut droite</option><option value="bl">Bas gauche</option><option value="br">Bas droite</option></select></label>
+        <label class="row sub"><span>Taille <small id="s-logo-size-val"></small></span><input type="range" id="s-logo-size" min="0.04" max="0.4" step="0.01"></label>
+        <label class="row sub"><span>Marge <small id="s-logo-margin-val"></small></span><input type="range" id="s-logo-margin" min="0" max="0.12" step="0.005"></label>
+        <label class="row sub"><span>Opacité <small id="s-logo-opacity-val"></small></span><input type="range" id="s-logo-opacity" min="0.1" max="1" step="0.05"></label>
+        <div class="logo-preview"><canvas id="s-logo-prev-h" width="320" height="180"></canvas><canvas id="s-logo-prev-v" width="108" height="192"></canvas></div>
+      </div>
 
       <h3>Bibliothèque</h3>
       <div class="row"><span>Autres dossiers <small>clips SteelSeries GG, OBS… pistes audio reconnues</small></span><button id="s-dir-add" class="btn">Ajouter</button></div>
@@ -228,7 +332,55 @@
       <button class="preset" data-preset="50"><b>50 Mo</b><small>Bonne qualité</small></button>
       <button class="preset" data-preset="20"><b>20 Mo</b><small>Partage Discord (sans Nitro)</small></button>
     </div>
+    <label class="logo-check" id="export-logo-row" hidden><input type="checkbox" id="export-logo"><span>Ajouter mon logo</span></label>
     <div class="actions-row"><button class="btn" data-close>Annuler</button><button id="export-go" class="btn primary">Préparer le fichier</button></div>
+  </div>
+</div>
+
+<!-- Export d'un montage -->
+<div id="me-export-sheet" class="modal" hidden>
+  <div class="sheet small mexport">
+    <h2>Exporter le montage</h2>
+    <div class="presets m3">
+      <button class="preset" data-mpreset="tiktok"><b>TikTok · Reels · Shorts</b><small>H.264, AAC 44,1 kHz</small></button>
+      <button class="preset" data-mpreset="discord"><b>Discord</b><small>taille limitée</small></button>
+      <button class="preset" data-mpreset="original"><b>Original</b><small>qualité maximale</small></button>
+    </div>
+    <div class="seg-choice" id="me-x-fps">
+      <button data-fps="30"><b>30 i/s</b><small>plus léger</small></button>
+      <button data-fps="60"><b>60 i/s</b><small>plus fluide</small></button>
+    </div>
+    <div class="seg-choice three" id="me-x-mb">
+      <button data-mb="100"><b>100 Mo</b><small>très bonne qualité</small></button>
+      <button data-mb="50"><b>50 Mo</b><small>bonne qualité</small></button>
+      <button data-mb="20"><b>20 Mo</b><small>sans Nitro</small></button>
+    </div>
+    <p class="note" id="me-x-info"></p>
+    <p class="note warn" id="me-x-warn" hidden></p>
+    <label class="logo-check" id="me-x-logo-row"><input type="checkbox" id="me-x-logo"><span>Ajouter mon logo <small id="me-x-logo-note" class="note"></small></span></label>
+    <div class="actions-row"><button class="btn" data-close>Annuler</button><button id="me-x-go" class="btn primary">Exporter</button></div>
+  </div>
+</div>
+
+<!-- Choix de clips à ajouter au montage -->
+<div id="me-pick" class="modal" hidden>
+  <div class="sheet pick">
+    <div class="sheet-head"><h2>Ajouter des clips</h2><button class="btn icon" data-close aria-label="Fermer">✕</button></div>
+    <div class="sheet-body">
+      <input type="search" id="me-pick-search" placeholder="Rechercher un clip…" spellcheck="false" autocomplete="off">
+      <div id="me-pick-grid" class="pickgrid"></div>
+      <div class="actions-row"><span class="note" id="me-pick-note">Cliquez les clips dans l'ordre voulu ; ils seront insérés à la tête de lecture.</span><div class="spacer"></div><button class="btn" data-close>Annuler</button><button id="me-pick-go" class="btn primary" disabled>Ajouter</button></div>
+    </div>
+  </div>
+</div>
+
+<!-- Suivi en cours -->
+<div id="me-tracking" class="modal" hidden>
+  <div class="sheet small">
+    <h2>Suivi de l'objet…</h2>
+    <div class="bar"><i id="me-track-bar"></i></div>
+    <p class="note">Calcul sur une version réduite du clip. Rien ne tourne une fois le suivi terminé.</p>
+    <div class="actions-row"><button id="me-track-cancel" class="btn">Annuler</button></div>
   </div>
 </div>
 
@@ -241,7 +393,7 @@
       <div class="share-meta"><b id="share-name"></b><span id="share-size"></span></div>
       <p>Glissez ce fichier dans Discord</p>
     </div>
-    <p class="note">Fichier temporaire : il n'est pas ajouté à vos clips.</p>
+    <p class="note" id="share-note">Fichier temporaire : il n'est pas ajouté à vos clips.</p>
     <div class="actions-row"><button id="share-reveal" class="btn">Afficher dans le dossier</button><button class="btn primary" data-close>Fermer</button></div>
   </div>
 </div>
@@ -297,5 +449,6 @@
 <script src="textrender.js"></script>
 <script src="app.js"></script>
 <script src="textui.js"></script>
+<script src="montage.js"></script>
 </body>
 </html>
