@@ -9,7 +9,9 @@ use clipo_core::clip::{self, ClipInfo};
 use clipo_core::config::Config;
 use clipo_core::export::{self, Project};
 use clipo_core::ffmpeg::{self, MediaInfo};
+use clipo_core::montage;
 use clipo_core::subtitles;
+use clipo_core::tracking;
 use clipo_core::transfer;
 use clipo_core::{Engine, Status};
 use std::path::{Path, PathBuf};
@@ -34,6 +36,9 @@ struct AppState {
     update: Mutex<Option<tauri_plugin_updater::Update>>,
     /// Une transcription à la fois (elle occupe déjà plusieurs cœurs).
     transcribing: AtomicBool,
+    /// Suivi d'objet en cours (Montage) et demande d'annulation.
+    tracking: AtomicBool,
+    track_cancel: AtomicBool,
 }
 
 // ───────────────────────────── Mises à jour ─────────────────────────────
@@ -201,11 +206,18 @@ fn show_main(app: &AppHandle) {
     // même nom entre-temps, c'est elle qui était retirée : toutes ses demandes échouaient
     // alors avec « failed to acquire webview reference » (formes d'onde, état du buffer…).
     *n += 1;
-    let _ = WebviewWindowBuilder::new(app, format!("main-{}", *n), WebviewUrl::App("index.html".into()))
+    // Créée cachée : elle prend sa place (écran, taille, état) avant d'apparaître.
+    let built = WebviewWindowBuilder::new(app, format!("main-{}", *n), WebviewUrl::App("index.html".into()))
         .title("Clipo")
         .inner_size(1240.0, 800.0)
         .min_inner_size(960.0, 620.0)
+        .visible(false)
         .build();
+    if let Ok(w) = built {
+        restore_window(&w);
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
 }
 
 /// Fenêtre principale ouverte, quel que soit son numéro.
@@ -684,14 +696,20 @@ fn write_sidecar(output: String, ext: String, content: String) -> Result<String,
 }
 
 #[tauri::command(async)]
-fn export_project(app: AppHandle, state: State<AppState>, project: Project) -> Result<String, String> {
-    let (ffmpeg, log) = {
+fn export_project(app: AppHandle, state: State<AppState>, project: Project, logo: Option<bool>) -> Result<String, String> {
+    let (ffmpeg, log, spec) = {
         let e = state.engine.lock().unwrap();
-        (e.ffmpeg.clone(), e.log_dir().join("export.log"))
+        (e.ffmpeg.clone(), e.log_dir().join("export.log"), e.cfg.logo.clone())
     };
-    let result = export::run(&ffmpeg, &project, &log, &|p| {
+    let progress = |p: f64| {
         let _ = app.emit("export-progress", p);
-    });
+    };
+    // Case « Ajouter mon logo » : seul ajout au partage de la Retouche rapide.
+    let result = if logo == Some(true) && !spec.path.is_empty() && Path::new(&spec.path).exists() {
+        montage::run_retouche_with_logo(&ffmpeg, &project, &spec, &log, &progress)
+    } else {
+        export::run(&ffmpeg, &project, &log, &progress)
+    };
     let _ = std::fs::remove_dir_all(state.engine.lock().unwrap().log_dir().join("overlays"));
     result.map(|p| p.to_string_lossy().into_owned())
 }
@@ -757,6 +775,335 @@ fn file_size(path: String) -> u64 {
 #[tauri::command(async)]
 fn list_mics() -> Vec<String> {
     clipo_core::capture::list_mics()
+}
+
+
+// ───────────────────────────── Montage ─────────────────────────────
+
+fn clips_dir(state: &State<AppState>) -> PathBuf {
+    PathBuf::from(&state.engine.lock().unwrap().cfg.clips_dir)
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+#[tauri::command(async)]
+fn montage_list(state: State<AppState>) -> Vec<montage::Summary> {
+    montage::list(&clips_dir(&state))
+}
+
+#[derive(serde::Serialize)]
+struct LoadedMontage {
+    /// Le fichier tel qu'enregistré (l'interface y garde aussi ses propres champs).
+    json: String,
+    /// Sources dont le fichier est introuvable.
+    missing: Vec<String>,
+}
+
+#[tauri::command(async)]
+fn montage_load(state: State<AppState>, id: String) -> Result<LoadedMontage, String> {
+    let dir = clips_dir(&state);
+    let m = montage::load(&dir, &id)?;
+    let json = std::fs::read_to_string(montage::dir(&dir).join(format!("{id}.json"))).map_err(|e| e.to_string())?;
+    Ok(LoadedMontage { json, missing: m.missing() })
+}
+
+#[tauri::command(async)]
+fn montage_save(state: State<AppState>, json: String) -> Result<(), String> {
+    montage::save_json(&clips_dir(&state), &json).map(|_| ())
+}
+
+/// Média de la bibliothèque ou d'un fichier, prêt à entrer dans un montage.
+fn seed_for(ffmpeg: &Path, path: &str) -> Result<montage::Seed, String> {
+    let info = clip::prepare_clip(ffmpeg, Path::new(path))?;
+    let media = ffmpeg::probe(ffmpeg, Path::new(path))?;
+    let project = std::fs::read_to_string(clip::sidecar_dir(Path::new(path)).join("project.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok());
+    Ok(montage::Seed {
+        path: path.to_string(),
+        name: info.name.clone(),
+        info: media,
+        tracks: info.tracks.iter().map(|t| t.name.clone()).collect(),
+        mix_first: info.mix_first,
+        project,
+    })
+}
+
+/// Nouveau montage avec ces clips à la suite, dans cet ordre ; renvoie son identifiant.
+#[tauri::command(async)]
+fn montage_create(state: State<AppState>, paths: Vec<String>, name: String, format: String) -> Result<String, String> {
+    let ffmpeg = state.engine.lock().unwrap().ffmpeg.clone();
+    let seeds = paths.iter().map(|p| seed_for(&ffmpeg, p)).collect::<Result<Vec<_>, _>>()?;
+    let now = now_ms();
+    let id = montage::new_montage_id(now);
+    let m = montage::from_clips(&id, &name, &format, now, &seeds);
+    montage::save(&clips_dir(&state), &m)?;
+    Ok(id)
+}
+
+/// Ajoute des clips à la fin d'un montage existant.
+#[tauri::command(async)]
+fn montage_append(state: State<AppState>, id: String, paths: Vec<String>) -> Result<(), String> {
+    let ffmpeg = state.engine.lock().unwrap().ffmpeg.clone();
+    let dir = clips_dir(&state);
+    let mut m = montage::load(&dir, &id)?;
+    let seeds = paths.iter().map(|p| seed_for(&ffmpeg, p)).collect::<Result<Vec<_>, _>>()?;
+    montage::append_clips(&mut m, &seeds);
+    m.modified_ms = now_ms();
+    montage::save(&dir, &m)
+}
+
+/// Analyse d'un média à ajouter à la timeline (clip, vidéo, image ou son).
+#[derive(serde::Serialize)]
+struct MediaSource {
+    source: montage::Source,
+    /// Pistes séparées pour l'aperçu (fichiers .m4a), dans l'ordre des pistes.
+    track_files: Vec<String>,
+}
+
+#[tauri::command(async)]
+fn montage_media(state: State<AppState>, path: String) -> Result<MediaSource, String> {
+    let ffmpeg = state.engine.lock().unwrap().ffmpeg.clone();
+    let lower = path.to_lowercase();
+    let image = [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"].iter().any(|e| lower.ends_with(e));
+    let audio = [".mp3", ".wav", ".ogg", ".m4a", ".flac", ".aac"].iter().any(|e| lower.ends_with(e));
+    let media = ffmpeg::probe(&ffmpeg, Path::new(&path))?;
+    let name = Path::new(&path).file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut source = montage::Source {
+        id: String::new(),
+        kind: if image { "image".into() } else if audio || !media.has_video { "audio".into() } else { "video".into() },
+        path: path.clone(),
+        name,
+        duration: media.duration,
+        width: media.width,
+        height: media.height,
+        fps: media.fps,
+        audio_streams: media.audio_streams,
+        ..Default::default()
+    };
+    let mut track_files = vec![];
+    if source.kind == "video" {
+        // Clip de la bibliothèque (ou vidéo à plusieurs pistes) : pistes séparées.
+        if let Ok(info) = clip::prepare_clip(&ffmpeg, Path::new(&path)) {
+            if !info.tracks.is_empty() {
+                source.kind = "clip".into();
+                source.tracks = info.tracks.iter().map(|t| t.name.clone()).collect();
+                source.mix_first = info.mix_first;
+                track_files = info.tracks.iter().map(|t| t.file.clone()).collect();
+            } else if clip::sidecar_dir(Path::new(&path)).join("meta.json").exists() {
+                source.kind = "clip".into();
+            }
+        }
+    }
+    Ok(MediaSource { source, track_files })
+}
+
+#[tauri::command(async)]
+fn montage_rename(state: State<AppState>, id: String, name: String) -> Result<(), String> {
+    let dir = clips_dir(&state);
+    let mut m = montage::load(&dir, &id)?;
+    let clean: String = name.chars().filter(|c| !c.is_control()).collect::<String>().trim().chars().take(80).collect();
+    if clean.is_empty() {
+        return Err("Nom invalide.".into());
+    }
+    m.name = clean;
+    m.modified_ms = now_ms();
+    montage::save(&dir, &m)
+}
+
+#[tauri::command(async)]
+fn montage_duplicate(state: State<AppState>, id: String) -> Result<montage::Summary, String> {
+    let m = montage::duplicate(&clips_dir(&state), &id, now_ms())?;
+    Ok(montage::summary(&m))
+}
+
+#[tauri::command(async)]
+fn montage_delete(state: State<AppState>, id: String) -> Result<(), String> {
+    montage::delete(&clips_dir(&state), &id)
+}
+
+/// Fichiers du même nom dans les dossiers de clips (clip déplacé ou renommé de dossier).
+#[tauri::command(async)]
+fn montage_find(state: State<AppState>, name: String) -> Vec<String> {
+    let (dir, extra) = {
+        let e = state.engine.lock().unwrap();
+        (PathBuf::from(&e.cfg.clips_dir), e.cfg.extra_dirs.clone())
+    };
+    let mut dirs = vec![dir];
+    dirs.extend(extra.into_iter().map(PathBuf::from));
+    montage::find_by_name(&name, &dirs)
+}
+
+#[tauri::command(async)]
+fn montage_output_info(job: montage::ExportJob) -> montage::OutputInfo {
+    montage::output_info(&job)
+}
+
+/// Export d'un montage ; le logo vient des réglages si `with_logo`.
+#[tauri::command(async)]
+fn montage_export(app: AppHandle, state: State<AppState>, mut job: montage::ExportJob, with_logo: bool) -> Result<String, String> {
+    let (ffmpeg, log, spec) = {
+        let e = state.engine.lock().unwrap();
+        (e.ffmpeg.clone(), e.log_dir().join("montage.log"), e.cfg.logo.clone())
+    };
+    job.logo = (with_logo && !spec.path.is_empty() && Path::new(&spec.path).exists()).then_some(spec);
+    let result = montage::run(&ffmpeg, &job, &log, &|p| {
+        let _ = app.emit("export-progress", p);
+    });
+    let _ = std::fs::remove_dir_all(state.engine.lock().unwrap().log_dir().join("overlays"));
+    result.map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Chemin de sortie d'un montage exporté : dossier des clips, sous-dossier « Montages ».
+#[tauri::command(async)]
+fn montage_output(state: State<AppState>, name: String) -> Result<String, String> {
+    let dir = clips_dir(&state).join("Montages");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let clean: String = name.chars().map(|c| if r#"<>:"/\|?*"#.contains(c) || c.is_control() { '_' } else { c }).collect();
+    let clean = clean.trim().trim_end_matches('.').to_string();
+    let base = if clean.is_empty() { "Montage".to_string() } else { clean };
+    let mut out = dir.join(format!("{base}.mp4"));
+    let mut k = 2;
+    while out.exists() {
+        out = dir.join(format!("{base} ({k}).mp4"));
+        k += 1;
+    }
+    Ok(out.to_string_lossy().into_owned())
+}
+
+/// Suivi d'un objet (progression par « track-progress », annulable).
+#[tauri::command(async)]
+fn track_object(app: AppHandle, state: State<AppState>, job: tracking::TrackJob) -> Result<Vec<tracking::TrackPoint>, String> {
+    if state.tracking.swap(true, Ordering::SeqCst) {
+        return Err("Un suivi est déjà en cours.".into());
+    }
+    state.track_cancel.store(false, Ordering::SeqCst);
+    let ffmpeg = state.engine.lock().unwrap().ffmpeg.clone();
+    let r = tracking::run(&ffmpeg, &job, &state.track_cancel, &|p| {
+        let _ = app.emit("track-progress", p);
+    });
+    state.tracking.store(false, Ordering::SeqCst);
+    r
+}
+
+#[tauri::command]
+fn track_cancel(state: State<AppState>) {
+    state.track_cancel.store(true, Ordering::SeqCst);
+}
+
+/// Logo choisi dans les réglages : copié dans le dossier de Clipo (l'original peut bouger).
+#[tauri::command(async)]
+fn import_logo(path: String) -> Result<String, String> {
+    let src = PathBuf::from(&path);
+    let ext = src.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_else(|| "png".into());
+    if !["png", "jpg", "jpeg", "webp"].contains(&ext.as_str()) {
+        return Err("Choisissez une image PNG (transparente de préférence), JPG ou WebP.".into());
+    }
+    let dir = clipo_core::config::data_dir().join("logo");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dst = dir.join(format!("logo_{}.{ext}", now_ms()));
+    std::fs::copy(&src, &dst).map_err(|e| format!("Copie du logo impossible : {e}"))?;
+    // Anciens logos copiés : retirés.
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for e in rd.flatten() {
+            if e.path() != dst {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    Ok(dst.to_string_lossy().into_owned())
+}
+
+// ───────────────────────── Fenêtre : état à la fermeture ─────────────────────────
+// À l'ouverture, Clipo reprend l'écran, la position, la taille et l'état (maximisée,
+// plein écran) de sa dernière fermeture.
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default)]
+struct WinState {
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+    maximized: bool,
+    fullscreen: bool,
+}
+
+static WIN_STATE: Mutex<Option<WinState>> = Mutex::new(None);
+
+fn win_file() -> PathBuf {
+    clipo_core::config::data_dir().join("fenetre.json")
+}
+
+fn load_win_state() -> Option<WinState> {
+    let mut g = WIN_STATE.lock().unwrap();
+    if g.is_none() {
+        *g = std::fs::read_to_string(win_file()).ok().and_then(|s| serde_json::from_str(&s).ok());
+    }
+    g.clone()
+}
+
+/// Mémorise l'état de la fenêtre (en mémoire ; écrit sur le disque à la fermeture).
+fn remember_window(w: &tauri::Window) {
+    if w.is_minimized().unwrap_or(false) || !w.is_visible().unwrap_or(false) {
+        return;
+    }
+    let mut st = load_win_state().unwrap_or_default();
+    st.maximized = w.is_maximized().unwrap_or(false);
+    st.fullscreen = w.is_fullscreen().unwrap_or(false);
+    if !st.maximized && !st.fullscreen {
+        if let (Ok(p), Ok(s)) = (w.outer_position(), w.inner_size()) {
+            st.x = p.x;
+            st.y = p.y;
+            st.w = s.width;
+            st.h = s.height;
+        }
+    } else if let Ok(Some(m)) = w.current_monitor() {
+        // Agrandie sur un autre écran que sa dernière position normale : on la ramène
+        // sur cet écran, pour qu'elle s'y rouvre.
+        let (mp, ms) = (m.position(), m.size());
+        let inside = st.x + 40 >= mp.x && st.x + 40 < mp.x + ms.width as i32 && st.y + 20 >= mp.y && st.y + 20 < mp.y + ms.height as i32;
+        if !inside || st.w == 0 {
+            st.w = (ms.width * 3 / 4).max(900);
+            st.h = (ms.height * 3 / 4).max(600);
+            st.x = mp.x + (ms.width as i32 - st.w as i32) / 2;
+            st.y = mp.y + (ms.height as i32 - st.h as i32) / 2;
+        }
+    }
+    *WIN_STATE.lock().unwrap() = Some(st);
+}
+
+fn save_win_state() {
+    if let Some(st) = WIN_STATE.lock().unwrap().clone() {
+        if let Some(d) = win_file().parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::write(win_file(), serde_json::to_string(&st).unwrap_or_default());
+    }
+}
+
+/// Applique l'état mémorisé à une fenêtre encore cachée, si son écran existe toujours.
+fn restore_window(w: &tauri::WebviewWindow) {
+    let Some(st) = load_win_state() else { return };
+    if st.w < 200 || st.h < 200 {
+        return;
+    }
+    let on_screen = w.available_monitors().unwrap_or_default().iter().any(|m| {
+        let (p, s) = (m.position(), m.size());
+        // Le haut de la fenêtre (barre de titre) doit être visible sur cet écran.
+        st.x + 60 >= p.x && st.x + 60 < p.x + s.width as i32 && st.y + 10 >= p.y && st.y + 10 < p.y + s.height as i32
+    });
+    if !on_screen {
+        return;
+    }
+    let _ = w.set_position(tauri::PhysicalPosition::new(st.x, st.y));
+    let _ = w.set_size(tauri::PhysicalSize::new(st.w, st.h));
+    if st.fullscreen {
+        let _ = w.set_fullscreen(true);
+    } else if st.maximized {
+        let _ = w.maximize();
+    }
 }
 
 // ───────────────────────── Transfert vers un autre PC ─────────────────────────
@@ -838,6 +1185,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             "clip" => save_clip(app),
             "toggle" => toggle_buffer(app),
             "quit" => {
+                save_win_state();
                 app.state::<AppState>().engine.lock().unwrap().stop_buffer();
                 app.exit(0);
             }
@@ -931,8 +1279,38 @@ fn main() {
             pick_screen_color,
             system_fonts,
             write_sequence,
-            write_sidecar
+            write_sidecar,
+            montage_list,
+            montage_load,
+            montage_save,
+            montage_create,
+            montage_append,
+            montage_media,
+            montage_rename,
+            montage_duplicate,
+            montage_delete,
+            montage_find,
+            montage_output_info,
+            montage_export,
+            montage_output,
+            track_object,
+            track_cancel,
+            import_logo
         ])
+        .on_window_event(|window, event| {
+            if !window.label().starts_with("main-") {
+                return;
+            }
+            match event {
+                tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => remember_window(window),
+                tauri::WindowEvent::CloseRequested { .. } => {
+                    remember_window(window);
+                    save_win_state();
+                }
+                tauri::WindowEvent::Destroyed => save_win_state(),
+                _ => {}
+            }
+        })
         .setup(|app| {
             let handle = app.handle().clone();
             // ffmpeg est livré avec l'application ; à défaut, celui du PATH.
@@ -951,6 +1329,8 @@ fn main() {
                 toggle_key: Mutex::new(String::new()),
                 update: Mutex::new(None),
                 transcribing: AtomicBool::new(false),
+                tracking: AtomicBool::new(false),
+                track_cancel: AtomicBool::new(false),
             });
             build_tray(&handle)?;
             // Une seule vérification des mises à jour, au démarrage.
@@ -1011,6 +1391,7 @@ fn main() {
             }
         }
         RunEvent::Exit => {
+            save_win_state();
             app.state::<AppState>().engine.lock().unwrap().stop_buffer();
         }
         _ => {}

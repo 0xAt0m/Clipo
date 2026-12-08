@@ -7,10 +7,12 @@ pub mod config;
 pub mod export;
 pub mod ffmpeg;
 pub mod games;
+pub mod montage;
 pub mod recorder;
 pub mod sound;
 pub mod soundboard;
 pub mod subtitles;
+pub mod tracking;
 pub mod transfer;
 pub mod watch;
 

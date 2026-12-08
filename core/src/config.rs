@@ -93,6 +93,20 @@ pub struct Config {
     /// Voix mémorisées ({ id, name, color, me, emb, n }) : toi (piste Micro) et tes amis,
     /// reconnus d'un clip à l'autre par leur empreinte vocale.
     pub voice_profiles: Vec<serde_json::Value>,
+    /// Raccourcis de l'espace Montage modifiés par l'utilisateur (action → touche).
+    pub montage_keys: std::collections::BTreeMap<String, String>,
+    /// Logo de chaîne (Réglages → Montage → Logo) ; chemin vide = aucun logo.
+    pub logo: crate::montage::LogoSpec,
+    /// Case « Ajouter mon logo » de l'export du Montage et du partage de la Retouche rapide.
+    pub logo_on_montage: bool,
+    pub logo_on_share: bool,
+    /// Derniers choix de l'export du Montage : "tiktok", "discord" ou "original" ;
+    /// images par seconde (TikTok) ; taille (Discord, Mo).
+    pub montage_preset: String,
+    pub montage_fps: u32,
+    pub montage_mb: u32,
+    /// Magnétisme de la timeline du Montage.
+    pub montage_snap: bool,
 }
 
 impl Default for Config {
@@ -146,6 +160,14 @@ impl Default for Config {
             subtitle_layout: serde_json::Value::Null,
             text_presets: Vec::new(),
             voice_profiles: Vec::new(),
+            montage_keys: Default::default(),
+            logo: Default::default(),
+            logo_on_montage: true,
+            logo_on_share: false,
+            montage_preset: "tiktok".into(),
+            montage_fps: 60,
+            montage_mb: 20,
+            montage_snap: true,
         }
     }
 }
@@ -226,6 +248,20 @@ impl Config {
             self.toggle_hotkey.clear();
         }
         self.editor_keys.retain(|k, v| !k.is_empty() && v.len() < 40);
+        self.montage_keys.retain(|k, v| !k.is_empty() && v.len() < 40);
+        if !["tiktok", "discord", "original"].contains(&self.montage_preset.as_str()) {
+            self.montage_preset = "tiktok".into();
+        }
+        self.montage_fps = if self.montage_fps <= 30 { 30 } else { 60 };
+        if ![20, 50, 100].contains(&self.montage_mb) {
+            self.montage_mb = 20;
+        }
+        if !["tl", "tr", "bl", "br"].contains(&self.logo.corner.as_str()) {
+            self.logo.corner = "br".into();
+        }
+        self.logo.size = self.logo.size.clamp(0.04, 0.5);
+        self.logo.margin = self.logo.margin.clamp(0.0, 0.2);
+        self.logo.opacity = self.logo.opacity.clamp(0.1, 1.0);
         if crate::subtitles::model(&self.subtitle_model).is_none() {
             self.subtitle_model = "turbo".into();
         }
