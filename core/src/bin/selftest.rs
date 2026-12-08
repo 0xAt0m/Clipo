@@ -135,6 +135,24 @@ fn montage_case(ff: &Path, out: &Path, info: &clip::ClipInfo) {
     println!("montage Discord 1 Mo : {bytes} octets");
     assert!(bytes <= 1_000_000, "taille {bytes}");
 
+    // Retouche rapide partagée avec le logo (case « Ajouter mon logo »).
+    let quick = export::Project {
+        main: info.path.clone(),
+        track_count: info.tracks.len(),
+        mix_first: info.mix_first,
+        volumes: vec![],
+        pieces: vec![export::Piece { src: None, start: 1.0, end: 4.0, volume: 1.0 }],
+        overlays: vec![],
+        sequence: None,
+        output: p("retouche-logo.mp4"),
+        target_mb: Some(1),
+        mutes: vec![],
+    };
+    let r = montage::run_retouche_with_logo(ff, &quick, &montage::LogoSpec { path: p("logo.png"), ..Default::default() }, &out.join("logo.log"), &|_| {}).expect("partage avec logo");
+    let lm = ffmpeg::probe(ff, &r).unwrap();
+    println!("retouche + logo : {lm:?}");
+    assert!((lm.duration - 3.0).abs() < 0.15);
+
     // Suivi : un carré qui traverse l'image (100 → 420 px en 4 s sur 640 px).
     run(&["-filter_complex", "color=c=gray:s=640x360:r=30:d=4,noise=alls=20:allf=t[bg];color=c=white:s=40x40:r=30:d=4,drawbox=x=10:y=10:w=20:h=20:c=black:t=fill[b];[bg][b]overlay=x='100+t*80':y=150", "-c:v", "libx264", &p("suivi.mp4")]);
     let job = clipo_core::tracking::TrackJob { path: p("suivi.mp4"), start: 0.0, end: 4.0, x: 120.0 / 640.0, y: 170.0 / 360.0, w: 50.0 / 640.0, h: 50.0 / 360.0 };

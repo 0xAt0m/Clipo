@@ -1152,18 +1152,10 @@ pub fn with_logo_aspect(ffmpeg_path: &Path, mut spec: LogoSpec) -> LogoSpec {
     spec
 }
 
-/// Lance l'export d'un montage et rapporte la progression (0..1).
-pub fn run(ffmpeg_path: &Path, job: &ExportJob, log: &Path, progress: &dyn Fn(f64)) -> Result<PathBuf, String> {
-    let missing = job.montage.missing();
-    if let Some(s) = missing.first().and_then(|id| job.montage.source(id)) {
-        return Err(format!("Fichier introuvable : {}\nRetrouvez-le depuis le montage avant d'exporter.", s.path));
-    }
-    let mut job = job.clone();
-    if let Some(l) = job.logo.take() {
-        job.logo = Some(with_logo_aspect(ffmpeg_path, l));
-    }
-    let (plan, _) = plan(&job)?;
-    let out = PathBuf::from(&job.output);
+/// Lance une commande préparée (une ou deux passes) ; `plan.audio` commence par la
+/// sélection du son (`-map [étiquette]`).
+pub fn run_plan(ffmpeg_path: &Path, plan: &export::Plan, output: &str, log: &Path, progress: &dyn Fn(f64)) -> Result<PathBuf, String> {
+    let out = PathBuf::from(output);
     if let Some(d) = out.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
@@ -1184,7 +1176,7 @@ pub fn run(ffmpeg_path: &Path, job: &ExportJob, log: &Path, progress: &dyn Fn(f6
         let r = export::run_pass(ffmpeg_path, &first, log, plan.duration, &|x| progress(x * 0.45)).and_then(|_| {
             let mut second = base(&s(&["-pass", "2", "-passlogfile", &stats]));
             second.extend(plan.audio.iter().cloned());
-            second.extend(s(&["-movflags", "+faststart", "-t", &total, &job.output]));
+            second.extend(s(&["-movflags", "+faststart", "-t", &total, output]));
             export::run_pass(ffmpeg_path, &second, log, plan.duration, &|x| progress(0.45 + x * 0.55))
         });
         for suffix in ["-0.log", "-0.log.mbtree", "-0.log.temp", "-0.log.mbtree.temp"] {
@@ -1194,7 +1186,7 @@ pub fn run(ffmpeg_path: &Path, job: &ExportJob, log: &Path, progress: &dyn Fn(f6
     } else {
         let mut one = base(&[]);
         one.extend(plan.audio.iter().cloned());
-        one.extend(s(&["-movflags", "+faststart", "-t", &total, &job.output]));
+        one.extend(s(&["-movflags", "+faststart", "-t", &total, output]));
         export::run_pass(ffmpeg_path, &one, log, plan.duration, progress)
     };
     if let Err(e) = result {
@@ -1203,6 +1195,33 @@ pub fn run(ffmpeg_path: &Path, job: &ExportJob, log: &Path, progress: &dyn Fn(f6
     }
     progress(1.0);
     Ok(out)
+}
+
+/// Lance l'export d'un montage et rapporte la progression (0..1).
+pub fn run(ffmpeg_path: &Path, job: &ExportJob, log: &Path, progress: &dyn Fn(f64)) -> Result<PathBuf, String> {
+    let missing = job.montage.missing();
+    if let Some(s) = missing.first().and_then(|id| job.montage.source(id)) {
+        return Err(format!("Fichier introuvable : {}\nRetrouvez-le depuis le montage avant d'exporter.", s.path));
+    }
+    let mut job = job.clone();
+    if let Some(l) = job.logo.take() {
+        job.logo = Some(with_logo_aspect(ffmpeg_path, l));
+    }
+    let (plan, _) = plan(&job)?;
+    run_plan(ffmpeg_path, &plan, &job.output, log, progress)
+}
+
+/// Export de la Retouche rapide avec le logo de chaîne : même commande que `export::run`,
+/// logo superposé en dernier.
+pub fn run_retouche_with_logo(ffmpeg_path: &Path, p: &export::Project, logo: &LogoSpec, log: &Path, progress: &dyn Fn(f64)) -> Result<PathBuf, String> {
+    let main = ffmpeg::probe(ffmpeg_path, Path::new(&p.main))?;
+    let mut plan = export::plan(p, &|f| ffmpeg::probe(ffmpeg_path, Path::new(f)))?;
+    let (w, h) = retouche_size(p, &main);
+    add_logo(&mut plan, &with_logo_aspect(ffmpeg_path, logo.clone()), w, h);
+    let mut audio = vec!["-map".to_string(), "[ac]".to_string()];
+    audio.extend(plan.audio.iter().cloned());
+    plan.audio = audio;
+    run_plan(ffmpeg_path, &plan, &p.output, log, progress)
 }
 
 // ───────────────────────────── Création ─────────────────────────────
