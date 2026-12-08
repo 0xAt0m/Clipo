@@ -134,4 +134,13 @@ fn montage_case(ff: &Path, out: &Path, info: &clip::ClipInfo) {
     let bytes = std::fs::metadata(&r).unwrap().len();
     println!("montage Discord 1 Mo : {bytes} octets");
     assert!(bytes <= 1_000_000, "taille {bytes}");
+
+    // Suivi : un carré qui traverse l'image (100 → 420 px en 4 s sur 640 px).
+    run(&["-filter_complex", "color=c=gray:s=640x360:r=30:d=4,noise=alls=20:allf=t[bg];color=c=white:s=40x40:r=30:d=4,drawbox=x=10:y=10:w=20:h=20:c=black:t=fill[b];[bg][b]overlay=x='100+t*80':y=150", "-c:v", "libx264", &p("suivi.mp4")]);
+    let job = clipo_core::tracking::TrackJob { path: p("suivi.mp4"), start: 0.0, end: 4.0, x: 120.0 / 640.0, y: 170.0 / 360.0, w: 50.0 / 640.0, h: 50.0 / 360.0 };
+    let keys = clipo_core::tracking::run(ff, &job, &std::sync::atomic::AtomicBool::new(false), &|_| {}).expect("suivi");
+    let last = keys.last().unwrap();
+    println!("suivi : {} points-clés, dernier {:.2} s à x={:.3}", keys.len(), last.t, last.x);
+    let want = (120.0 + last.t * 80.0) / 640.0;
+    assert!((last.x - want).abs() < 0.02 && (last.y - 170.0 / 360.0).abs() < 0.02, "suivi {:?}", last);
 }

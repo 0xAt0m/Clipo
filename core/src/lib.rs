@@ -12,6 +12,7 @@ pub mod recorder;
 pub mod sound;
 pub mod soundboard;
 pub mod subtitles;
+pub mod tracking;
 pub mod transfer;
 pub mod watch;
 
