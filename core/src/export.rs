@@ -84,7 +84,7 @@ impl Project {
     }
 }
 
-fn is_image(path: &str) -> bool {
+pub(crate) fn is_image(path: &str) -> bool {
     let l = path.to_lowercase();
     [".png", ".jpg", ".jpeg", ".webp", ".bmp"].iter().any(|e| l.ends_with(e))
 }
@@ -101,7 +101,7 @@ pub struct Plan {
 }
 
 /// Réglages d'encodage pour tenir dans `mb` mégaoctets : (débit vidéo kbit/s, débit audio, hauteur max, ips max).
-fn budget(mb: u32, duration: f64) -> (u32, u32, u32, f64) {
+pub(crate) fn budget(mb: u32, duration: f64) -> (u32, u32, u32, f64) {
     // Marge de 6 % pour l'enrobage du conteneur.
     let total_kbps = (mb as f64 * 8000.0 * 0.94) / duration.max(1.0);
     let audio = if total_kbps < 700.0 { 64 } else if total_kbps < 2500.0 { 96 } else { 128 };
@@ -255,7 +255,7 @@ pub fn plan(p: &Project, probe: &dyn Fn(&str) -> Result<MediaInfo, String>) -> R
     Ok(Plan { args, video, audio, two_pass: size.is_some(), duration: total })
 }
 
-fn run_pass(
+pub(crate) fn run_pass(
     ffmpeg_path: &Path,
     args: &[String],
     log: &Path,
